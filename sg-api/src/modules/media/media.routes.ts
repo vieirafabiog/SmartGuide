@@ -1,9 +1,19 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import '@fastify/multipart';
+import { and, eq, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { canViewTraining } from '../../auth/permissions.js';
 import type { AppEnv } from '../../config/env.js';
+import type { Database } from '../../db/index.js';
+import {
+  stepAttachments,
+  trainingPermissions,
+  trainings,
+  trainingSteps,
+  type UserRole,
+} from '../../db/schema/index.js';
 import {
   buildStorageKey,
   MediaValidationError,
@@ -93,20 +103,114 @@ function parseByteRangeHeader(headerValue: string): ByteRange | 'invalid' {
   return end !== undefined ? { start, end } : { start };
 }
 
+export type MediaAccessChecker = (
+  user: { id: string; role: UserRole },
+  bucket: StorageBucket,
+  key: string,
+) => Promise<boolean>;
+
 export interface MediaRoutesOptions {
   now?: () => number;
+  canAccessMedia?: MediaAccessChecker;
+}
+
+async function checkDatabaseMediaAccess(
+  db: Database,
+  user: { id: string; role: UserRole },
+  bucket: StorageBucket,
+  key: string,
+): Promise<boolean> {
+  if (user.role === 'admin' || bucket === 'instance-assets') {
+    return true;
+  }
+
+  const mediaUrl = `/api/v1/media/${bucket}/${key}`;
+
+  if (bucket === 'step-attachments') {
+    const rows = await db
+      .select({
+        createdBy: trainings.createdBy,
+        status: trainings.status,
+        isPublic: trainings.isPublic,
+        permissionLevel: trainingPermissions.permission,
+      })
+      .from(stepAttachments)
+      .innerJoin(trainingSteps, eq(stepAttachments.stepId, trainingSteps.id))
+      .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
+      .leftJoin(
+        trainingPermissions,
+        and(
+          eq(trainingPermissions.trainingId, trainings.id),
+          eq(trainingPermissions.userId, user.id),
+        ),
+      )
+      .where(
+        or(
+          eq(stepAttachments.storageKey, key),
+          eq(stepAttachments.fileUrl, mediaUrl),
+        ),
+      );
+
+    if (rows.length === 0) {
+      return user.role === 'creator';
+    }
+
+    return rows.some((row) =>
+      canViewTraining(
+        user.role,
+        user.id,
+        { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
+        row.permissionLevel ?? null,
+      ),
+    );
+  }
+
+  const coverRows = await db
+    .select({
+      createdBy: trainings.createdBy,
+      status: trainings.status,
+      isPublic: trainings.isPublic,
+      permissionLevel: trainingPermissions.permission,
+    })
+    .from(trainings)
+    .leftJoin(
+      trainingPermissions,
+      and(
+        eq(trainingPermissions.trainingId, trainings.id),
+        eq(trainingPermissions.userId, user.id),
+      ),
+    )
+    .where(eq(trainings.coverUrl, mediaUrl));
+
+  if (coverRows.length === 0) {
+    return user.role === 'creator';
+  }
+
+  return coverRows.some((row) =>
+    canViewTraining(
+      user.role,
+      user.id,
+      { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
+      row.permissionLevel ?? null,
+    ),
+  );
 }
 
 /**
- * Registers authenticated, magic-byte-validated, Range-aware media upload & download endpoints.
+ * Registers authenticated, magic-byte-validated, RLS-enforced, Range-aware media upload & download endpoints.
  */
 export function registerMediaRoutes(
   app: FastifyInstance,
-  deps: { auth: AuthInstance; storage: StorageConnector; env: AppEnv },
+  deps: { auth: AuthInstance; storage: StorageConnector; env: AppEnv; db?: Database },
   options?: MediaRoutesOptions,
 ): void {
   const guards = createAuthGuards(deps.auth);
   const nowFn = options?.now ?? (() => Date.now());
+  const accessChecker: MediaAccessChecker | null =
+    options?.canAccessMedia ??
+    (deps.db
+      ? (user, bucket, key) => checkDatabaseMediaAccess(deps.db!, user, bucket, key)
+      : null);
   const maxImageBytes = Math.floor(deps.env.STORAGE_MAX_IMAGE_MB * 1024 * 1024);
   const maxVideoBytes = Math.floor(deps.env.STORAGE_MAX_VIDEO_MB * 1024 * 1024);
 
@@ -243,6 +347,16 @@ export function registerMediaRoutes(
             errorCode: 'UNAUTHORIZED',
             message: 'Authentication or valid signed media token required',
           });
+        }
+
+        if (accessChecker) {
+          const allowed = await accessChecker(request.currentUser, bucket, key);
+          if (!allowed) {
+            return reply.code(403).send({
+              errorCode: 'FORBIDDEN',
+              message: 'You do not have permission to access this media file',
+            });
+          }
         }
       }
     }

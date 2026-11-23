@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 
-export type StorageDriver = 'local' | 's3' | 'azure';
+export type StorageDriver = 'local' | 's3' | 'azure' | 'sharepoint';
 
 export type StorageBucket = 'training-covers' | 'step-attachments' | 'instance-assets';
 

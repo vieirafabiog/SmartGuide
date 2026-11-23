@@ -1,6 +1,6 @@
 # Storage Connectors
 
-Smart Guide abstracts all binary media storage behind the `StorageConnector` interface (`sg-api/src/storage/types.ts`), allowing instances to switch between local disk, S3-compatible object storage, and Azure Blob Storage via `STORAGE_DRIVER`.
+Smart Guide abstracts all binary media storage behind the `StorageConnector` interface (`sg-api/src/storage/types.ts`), allowing instances to switch between local disk, S3-compatible object storage, Azure Blob Storage, and Microsoft SharePoint via `STORAGE_DRIVER`.
 
 ---
 
@@ -9,10 +9,11 @@ Smart Guide abstracts all binary media storage behind the `StorageConnector` int
 ```mermaid
 flowchart TB
     Upload["POST /api/v1/media/upload\n(Magic-Byte + Size Validation)"] --> Factory["createStorageConnector(env)"]
-    Download["GET /api/v1/media/:bucket/*\n(Session / HMAC + Byte Range)"] --> Factory
+    Download["GET /api/v1/media/:bucket/*\n(Session + RLS / HMAC + Byte Range)"] --> Factory
     Factory -->|"STORAGE_DRIVER=local"| Local["LocalStorageConnector\n(LOCAL_STORAGE_PATH)"]
     Factory -->|"STORAGE_DRIVER=s3"| S3["S3StorageConnector\n(AWS S3 / MinIO / R2 / Spaces)"]
     Factory -->|"STORAGE_DRIVER=azure"| Azure["AzureStorageConnector\n(Azure Blob Storage)"]
+    Factory -->|"STORAGE_DRIVER=sharepoint"| SP["SharePointStorageConnector\n(Microsoft Graph API)"]
 ```
 
 ### `StorageConnector` Interface
@@ -68,3 +69,4 @@ Every connector implements:
   1. An authenticated Better Auth session (cookie or Bearer token), **or**
   2. A short-lived HMAC signature (`?sig=...&exp=...`) minted by `sg-api` so native `<video>` / `<Image>` tags and PDF generators can fetch media securely without exposing raw bucket credentials.
 - Upload limits are enforced via `STORAGE_MAX_IMAGE_MB` (default `10`) and `STORAGE_MAX_VIDEO_MB` (default `150`).
+

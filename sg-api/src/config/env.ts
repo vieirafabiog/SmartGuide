@@ -112,7 +112,7 @@ const rawEnvSchema = z
         .regex(/^[a-z][a-z0-9+.-]*$/, 'MOBILE_APP_SCHEME must be a valid URI scheme'),
     ),
 
-    STORAGE_DRIVER: z.enum(['local', 's3', 'azure']).default('local'),
+    STORAGE_DRIVER: z.enum(['local', 's3', 'azure', 'sharepoint']).default('local'),
     STORAGE_MAX_IMAGE_MB: z.coerce.number().positive().max(100).default(10),
     STORAGE_MAX_VIDEO_MB: z.coerce.number().positive().max(2048).default(150),
     STORAGE_PUBLIC_MEDIA: envBoolean(false),
@@ -136,6 +136,17 @@ const rawEnvSchema = z
       (v) => emptyToUndefined(v) ?? 'smart-guide-media',
       z.string().min(1),
     ),
+
+    SHAREPOINT_TENANT_ID: optionalString,
+    SHAREPOINT_CLIENT_ID: optionalString,
+    SHAREPOINT_CLIENT_SECRET: optionalString,
+    SHAREPOINT_SITE_URL: optionalHttpUrl,
+    SHAREPOINT_DRIVE_NAME: z.preprocess(
+      (v) => emptyToUndefined(v) ?? 'Documentos Compartilhados',
+      z.string().min(1),
+    ),
+    SHAREPOINT_SITE_ID: optionalString,
+    SHAREPOINT_DRIVE_ID: optionalString,
 
     SEED_ADMIN_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
     SEED_ADMIN_PASSWORD: optionalString,
@@ -264,6 +275,29 @@ const rawEnvSchema = z
           path: ['AZURE_STORAGE_CONNECTION_STRING'],
           message:
             'Provide AZURE_STORAGE_CONNECTION_STRING or both AZURE_STORAGE_ACCOUNT_NAME and AZURE_STORAGE_ACCOUNT_KEY when STORAGE_DRIVER=azure',
+        });
+      }
+    }
+
+    if (data.STORAGE_DRIVER === 'sharepoint') {
+      const missing: Array<keyof typeof data> = [];
+      if (!data.SHAREPOINT_TENANT_ID) missing.push('SHAREPOINT_TENANT_ID');
+      if (!data.SHAREPOINT_CLIENT_ID) missing.push('SHAREPOINT_CLIENT_ID');
+      if (!data.SHAREPOINT_CLIENT_SECRET) missing.push('SHAREPOINT_CLIENT_SECRET');
+      for (const field of missing) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${field} is required when STORAGE_DRIVER=sharepoint`,
+        });
+      }
+
+      if (!data.SHAREPOINT_SITE_URL && !data.SHAREPOINT_SITE_ID && !data.SHAREPOINT_DRIVE_ID) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SHAREPOINT_SITE_URL'],
+          message:
+            'Provide SHAREPOINT_SITE_URL, SHAREPOINT_SITE_ID, or SHAREPOINT_DRIVE_ID when STORAGE_DRIVER=sharepoint',
         });
       }
     }

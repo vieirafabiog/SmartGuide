@@ -166,6 +166,7 @@ Images and videos attached to training steps can be stored in three ways without
 | `local` (default) | Single VPS or local server | `LOCAL_STORAGE_PATH=./uploads` (persisted via Docker volume `sg_uploads`) |
 | `s3` | AWS S3, MinIO, Cloudflare R2, DigitalOcean Spaces | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` |
 | `azure` | Microsoft Azure Blob Storage | `AZURE_STORAGE_CONNECTION_STRING` (or `AZURE_STORAGE_ACCOUNT_NAME` + `AZURE_STORAGE_ACCOUNT_KEY`) and `AZURE_STORAGE_CONTAINER` |
+| `sharepoint` | Microsoft 365 SharePoint Document Library (Graph API) | `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_CLIENT_SECRET`, `SHAREPOINT_SITE_URL`, `SHAREPOINT_DRIVE_NAME` |
 
 To spin up a local **MinIO** bucket alongside Smart Guide:
 

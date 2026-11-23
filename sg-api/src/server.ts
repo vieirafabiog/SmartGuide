@@ -202,7 +202,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   registerCategoryRoutes(app, { db, auth });
   registerUsersRoutes(app, { db, auth });
   registerApiKeyRoutes(app, { db, auth });
-  registerMediaRoutes(app, { auth, storage, env });
+  registerMediaRoutes(app, { auth, storage, env, db });
   registerTrainingRoutes(app, { db, auth, storage });
   registerStepsRoutes(app, { db, auth, storage });
   registerAttachmentRoutes(app, { db, auth, storage });

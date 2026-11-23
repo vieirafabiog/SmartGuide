@@ -86,6 +86,11 @@ describe('Authenticated & Range-aware media routes', () => {
   const setupApp = async (opts?: {
     role?: 'admin' | 'creator' | 'user' | null;
     publicMedia?: boolean;
+    canAccessMedia?: (
+      user: { id: string; role: 'admin' | 'creator' | 'user' },
+      bucket: 'training-covers' | 'step-attachments' | 'instance-assets',
+      key: string,
+    ) => Promise<boolean>;
   }) => {
     const dir = mkdtempSync(join(tmpdir(), 'sg-media-routes-'));
     tempDirs.push(dir);
@@ -104,7 +109,11 @@ describe('Authenticated & Range-aware media routes', () => {
 
     const app = Fastify();
     await app.register(multipart);
-    registerMediaRoutes(app, { auth, storage, env });
+    registerMediaRoutes(
+      app,
+      { auth, storage, env },
+      opts?.canAccessMedia ? { canAccessMedia: opts.canAccessMedia } : undefined,
+    );
     return { app, storage, env };
   };
 
@@ -232,5 +241,27 @@ describe('Authenticated & Range-aware media routes', () => {
     expect(verifyMediaToken(tok, 'step-attachments', 'a/b.png', env.BETTER_AUTH_SECRET, now + 30_000)).toBe(true);
     expect(verifyMediaToken(tok, 'step-attachments', 'a/other.png', env.BETTER_AUTH_SECRET, now + 30_000)).toBe(false);
     expect(verifyMediaToken(tok, 'step-attachments', 'a/b.png', env.BETTER_AUTH_SECRET, now + 61_000)).toBe(false);
+  });
+
+  it('enforces RLS access checks on private media downloads and returns 403 when denied', async () => {
+    const canAccessMedia = vi.fn(async (user) => user.role !== 'user');
+    const { app, storage } = await setupApp({ role: 'user', canAccessMedia });
+
+    await storage.putObject({
+      bucket: 'step-attachments',
+      key: 'private-training/guide.png',
+      body: PNG_HEADER,
+      contentType: 'image/png',
+    });
+
+    const denied = await app.inject({
+      method: 'GET',
+      url: '/api/v1/media/step-attachments/private-training/guide.png',
+      headers: { authorization: 'Bearer valid-token' },
+    });
+
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().errorCode).toBe('FORBIDDEN');
+    expect(canAccessMedia).toHaveBeenCalledTimes(1);
   });
 });
