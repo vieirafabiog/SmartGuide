@@ -32,7 +32,14 @@ export function getRuntimeInfo(): RuntimeInfo {
  */
 export async function startServer(): Promise<void> {
   const env = loadEnv();
-  const { pool, db } = createDbContext(env.DATABASE_URL);
+  const { pool, db } = createDbContext({
+    DATABASE_URL: env.DATABASE_URL,
+    POSTGRES_HOST: env.POSTGRES_HOST,
+    POSTGRES_PORT: env.POSTGRES_PORT,
+    POSTGRES_USER: env.POSTGRES_USER,
+    POSTGRES_PASSWORD: env.POSTGRES_PASSWORD,
+    POSTGRES_DB: env.POSTGRES_DB,
+  });
 
   await runMigrations(pool);
   await seedDatabase(db, env);
