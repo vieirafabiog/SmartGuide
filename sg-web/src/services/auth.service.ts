@@ -185,11 +185,12 @@ export const authService = {
       const baseUrl = await getApiBaseUrl();
 
       if (Platform.OS === 'web') {
-        const callbackURL =
-          typeof window !== 'undefined' ? window.location.origin : '/';
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const callbackURL = origin ? `${origin}/` : '/';
+        const errorCallbackURL = origin ? `${origin}/login` : '/login';
         const data = await apiClient.post<{ url?: string }>(
           '/api/auth/sign-in/social',
-          { provider, callbackURL },
+          { provider, callbackURL, errorCallbackURL },
           { skipUnauthorizedHook: true },
         );
         if (data?.url && typeof window !== 'undefined') {

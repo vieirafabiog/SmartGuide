@@ -44,6 +44,11 @@ export function createAuth(db: Database, env: AppEnv) {
       clientSecret: string;
       tenantId: string;
       prompt: 'select_account';
+      mapProfileToUser: (profile: Record<string, unknown>) => {
+        email?: string;
+        emailVerified: boolean;
+        name?: string;
+      };
     };
   } = {};
 
@@ -61,6 +66,21 @@ export function createAuth(db: Database, env: AppEnv) {
       clientSecret: env.MICROSOFT_CLIENT_SECRET,
       tenantId: env.MICROSOFT_TENANT_ID,
       prompt: 'select_account',
+      mapProfileToUser: (profile) => {
+        const record = profile as Record<string, unknown>;
+        const resolvedEmail =
+          (typeof record.email === 'string' && record.email.trim()) ||
+          (typeof record.preferred_username === 'string' && record.preferred_username.trim()) ||
+          (typeof record.upn === 'string' && record.upn.trim()) ||
+          undefined;
+        return {
+          ...(resolvedEmail ? { email: resolvedEmail.toLowerCase() } : {}),
+          emailVerified: true,
+          ...(typeof record.name === 'string' && record.name.trim()
+            ? { name: record.name.trim() }
+            : {}),
+        };
+      },
     };
   }
 
@@ -80,6 +100,13 @@ export function createAuth(db: Database, env: AppEnv) {
       disableSignUp: !env.AUTH_ALLOW_PUBLIC_SIGNUP,
     },
     socialProviders,
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['google', 'microsoft'],
+        allowDifferentEmails: false,
+      },
+    },
     user: {
       additionalFields: {
         role: {

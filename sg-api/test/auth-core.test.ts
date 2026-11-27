@@ -32,6 +32,11 @@ describe('Better Auth core & single-tenant RBAC permissions', () => {
     expect(auth.options.emailAndPassword?.disableSignUp).toBe(true);
     expect(auth.options.user?.additionalFields?.role?.input).toBe(false);
     expect(auth.options.user?.additionalFields?.isActive?.input).toBe(false);
+    expect(auth.options.account?.accountLinking?.enabled).toBe(true);
+    expect(auth.options.account?.accountLinking?.trustedProviders).toEqual([
+      'google',
+      'microsoft',
+    ]);
   });
 
   it('enables secure cookies only when production uses HTTPS', () => {

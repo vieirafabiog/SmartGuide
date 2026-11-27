@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -25,6 +25,7 @@ import { getPinnedApiUrl } from '../../services/serverConfig.service';
 export default function LoginScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const { error: oauthErrorParam } = useLocalSearchParams<{ error?: string | string[] }>();
   const {
     instanceInfo,
     serverUrl,
@@ -47,6 +48,17 @@ export default function LoginScreen() {
 
   const pinnedApiUrl = getPinnedApiUrl();
   const canSwitchServer = Platform.OS !== 'web' && !pinnedApiUrl;
+
+  const rawOauthError = Array.isArray(oauthErrorParam)
+    ? oauthErrorParam[0]
+    : oauthErrorParam;
+  const oauthErrorMessage =
+    rawOauthError && rawOauthError.trim()
+      ? rawOauthError.trim().toLowerCase() === 'signup_disabled'
+        ? t('auth.signupDisabled')
+        : `${t('auth.oauthFailed')} (${rawOauthError.trim()})`
+      : null;
+  const displayedError = errorMessage || oauthErrorMessage;
 
   useEffect(() => {
     if (!authLoading && Platform.OS !== 'web' && !serverUrl && !pinnedApiUrl) {
@@ -136,9 +148,9 @@ export default function LoginScreen() {
               <Text style={styles.subtitle}>{t('auth.welcomeSubtitle')}</Text>
             </View>
 
-            {errorMessage && (
+            {displayedError && (
               <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{errorMessage}</Text>
+                <Text style={styles.errorText}>{displayedError}</Text>
               </View>
             )}
 

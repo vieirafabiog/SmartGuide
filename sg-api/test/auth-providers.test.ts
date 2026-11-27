@@ -64,11 +64,27 @@ describe('conditional Google & Microsoft Entra ID OAuth providers', () => {
       google: false,
       microsoft: true,
     });
-    expect(auth.options.socialProviders?.microsoft).toEqual({
+    expect(auth.options.socialProviders?.microsoft).toMatchObject({
       clientId: 'ms-client-id',
       clientSecret: 'ms-client-secret',
       tenantId: '11111111-2222-3333-4444-555555555555',
       prompt: 'select_account',
+    });
+    const mapFn = auth.options.socialProviders?.microsoft?.mapProfileToUser;
+    expect(typeof mapFn).toBe('function');
+    expect(
+      mapFn?.({ preferred_username: 'Joao.Silva@Empresa.com.br', name: 'Joao Silva' } as never),
+    ).toEqual({
+      email: 'joao.silva@empresa.com.br',
+      emailVerified: true,
+      name: 'Joao Silva',
+    });
+    expect(
+      mapFn?.({ upn: 'Maria@Empresa.com.br', name: 'Maria' } as never),
+    ).toEqual({
+      email: 'maria@empresa.com.br',
+      emailVerified: true,
+      name: 'Maria',
     });
     expect(auth.options.socialProviders?.google).toBeUndefined();
   });
