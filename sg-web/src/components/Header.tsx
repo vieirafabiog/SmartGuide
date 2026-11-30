@@ -19,7 +19,7 @@ export const Header: React.FC = () => {
   const { user, instanceInfo, signOut } = useAuth();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const isCompact = width < 640;
+  const isCompact = Platform.OS !== 'web' || width < 768;
 
   const handleLogout = async () => {
     await signOut();
@@ -48,61 +48,63 @@ export const Header: React.FC = () => {
           style={styles.logoImage}
           resizeMode="contain"
         />
-        <View>
+        <View style={styles.titleWrapper}>
           <Text style={styles.appTitle} numberOfLines={1}>{instanceInfo?.name || 'Smart Guide'}</Text>
           {!isCompact && <Text style={styles.appSubtitle}>{t('nav.subtitle')}</Text>}
         </View>
       </TouchableOpacity>
 
-      {/* Menu de Navegação Superior (Web / Tablets) */}
-      <View style={styles.navLinks}>
-        <TouchableOpacity
-          style={[styles.navBtn, pathname === '/' || pathname === '/(tabs)' ? styles.navBtnActive : null]}
-          onPress={() => router.push('/(tabs)')}
-        >
-          <Text
-            style={[
-              styles.navBtnText,
-              pathname === '/' || pathname === '/(tabs)' ? styles.navBtnTextActive : null,
-            ]}
-          >
-            {t('nav.catalog')}
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.navBtn, pathname?.includes('my-trainings') ? styles.navBtnActive : null]}
-          onPress={() => router.push('/(tabs)/my-trainings')}
-        >
-          <Text
-            style={[
-              styles.navBtnText,
-              pathname?.includes('my-trainings') ? styles.navBtnTextActive : null,
-            ]}
-          >
-            {t('nav.myTrainings')}
-          </Text>
-        </TouchableOpacity>
-
-        {isAdmin && (
+      {/* Menu de Navegação Superior (apenas Web Desktop/Tablet >= 768px) */}
+      {!isCompact && (
+        <View style={styles.navLinks}>
           <TouchableOpacity
-            style={[styles.navBtn, pathname?.includes('admin') ? styles.navBtnActive : null]}
-            onPress={() => router.push('/(tabs)/admin')}
+            style={[styles.navBtn, pathname === '/' || pathname === '/(tabs)' ? styles.navBtnActive : null]}
+            onPress={() => router.push('/(tabs)')}
           >
             <Text
               style={[
                 styles.navBtnText,
-                pathname?.includes('admin') ? styles.navBtnTextActive : null,
+                pathname === '/' || pathname === '/(tabs)' ? styles.navBtnTextActive : null,
               ]}
             >
-              {t('nav.admin')}
+              {t('nav.catalog')}
             </Text>
           </TouchableOpacity>
-        )}
-      </View>
+
+          <TouchableOpacity
+            style={[styles.navBtn, pathname?.includes('my-trainings') ? styles.navBtnActive : null]}
+            onPress={() => router.push('/(tabs)/my-trainings')}
+          >
+            <Text
+              style={[
+                styles.navBtnText,
+                pathname?.includes('my-trainings') ? styles.navBtnTextActive : null,
+              ]}
+            >
+              {t('nav.myTrainings')}
+            </Text>
+          </TouchableOpacity>
+
+          {isAdmin && (
+            <TouchableOpacity
+              style={[styles.navBtn, pathname?.includes('admin') ? styles.navBtnActive : null]}
+              onPress={() => router.push('/(tabs)/admin')}
+            >
+              <Text
+                style={[
+                  styles.navBtnText,
+                  pathname?.includes('admin') ? styles.navBtnTextActive : null,
+                ]}
+              >
+                {t('nav.admin')}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Informações do Usuário e Botão Sair */}
-      <View style={styles.userSection}>
+      <View style={[styles.userSection, isCompact ? styles.userSectionCompact : null]}>
         <LanguageSelector />
         {user && !isCompact && (
           <View style={styles.userInfo}>
@@ -159,6 +161,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  titleWrapper: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   logoImage: {
     width: 34,
@@ -201,6 +209,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    flexShrink: 0,
+  },
+  userSectionCompact: {
+    gap: 8,
   },
   userInfo: {
     alignItems: 'flex-end',

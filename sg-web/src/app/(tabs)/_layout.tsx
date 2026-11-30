@@ -4,7 +4,7 @@
 // ==============================================================================
 
 import React, { useEffect } from 'react';
-import { View, StyleSheet, Platform, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, Platform, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +17,8 @@ export default function TabsLayout() {
   const { t } = useTranslation();
   const router = useRouter();
   const { user, isLoading } = useAuth();
+  const { width } = useWindowDimensions();
+  const showBottomTabs = Platform.OS !== 'web' || width < 768;
 
   // Redireciona para o login caso o usuário não esteja autenticado
   useEffect(() => {
@@ -50,8 +52,8 @@ export default function TabsLayout() {
             tabBarStyle: {
               backgroundColor: colors.surface,
               borderTopColor: colors.borderLight,
-              // Na Web podemos ocultar a barra inferior pois os links já estão no Header
-              display: Platform.OS === 'web' ? 'none' : 'flex',
+              // Exibe a barra inferior no mobile nativo e na web em telas estreitas (< 768px)
+              display: showBottomTabs ? 'flex' : 'none',
             },
             tabBarLabelStyle: {
               fontSize: 11,
