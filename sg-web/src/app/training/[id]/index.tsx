@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { colors } from '../../../constants/colors';
 import { translateApiError } from '../../../i18n/errorMapper';
 import { useAuth } from '../../../context/AuthContext';
+import { ApiError } from '../../../services/apiClient';
 import { trainingsService } from '../../../services/trainings.service';
 import { stepsService } from '../../../services/steps.service';
 import { progressService } from '../../../services/progress.service';
@@ -33,8 +34,10 @@ import { pdfService } from '../../../services/pdf.service';
 import { storageService } from '../../../services/storage.service';
 import { Training, TrainingStep, StepAttachment } from '../../../types/database';
 import { RichTextViewer } from '../../../components/RichTextViewer';
+import { AccessDeniedView } from '../../../components/AccessDeniedView';
 import { Header } from '../../../components/Header';
 import { Footer } from '../../../components/Footer';
+import { canEditTraining, canManageTrainingOwnership } from '../../../utils/permissions';
 
 function NativeVideoPlayer({
   uri,
@@ -65,7 +68,7 @@ function NativeVideoPlayer({
 export default function TrainingPlayerScreen() {
   const { id, fromTrainings } = useLocalSearchParams<{ id: string; fromTrainings?: string }>();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const { t } = useTranslation();
 
   // O progresso só funciona de fato quando o treinamento é aberto pela tela de treinamentos
@@ -77,6 +80,13 @@ export default function TrainingPlayerScreen() {
   const [resolvedMediaUrls, setResolvedMediaUrls] = useState<Record<string, string>>({});
   const [completedStepIds, setCompletedStepIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [authLoading, user, router]);
 
   // Estado de download offline
   const [isDownloaded, setIsDownloaded] = useState(false);
@@ -100,7 +110,8 @@ export default function TrainingPlayerScreen() {
 
   // Carrega os dados do treinamento, etapas e progresso do usuário (com suporte offline instantâneo e auto-update)
   const loadData = useCallback(async () => {
-    if (!id) return;
+    if (!id || authLoading || !user) return;
+    setAccessDenied(false);
     try {
       // 1. Tenta carregar IMEDIATAMENTE do armazenamento offline local
       const offlineData = await offlineService.getOfflineTraining(id);
@@ -188,10 +199,21 @@ export default function TrainingPlayerScreen() {
         }
       }
 
-      // Se não estava baixado offline, exibe a versão online recebida
+      // Se não estava baixado offline, exibe a versão online recebida; se já estava, sincroniza permission_level
       if (!wasDownloaded) {
         setTraining(onlineTraining);
         setSteps(onlineSteps);
+      } else {
+        setTraining((prev) =>
+          prev
+            ? {
+                ...prev,
+                permission_level: onlineTraining.permission_level ?? null,
+                status: onlineTraining.status,
+                is_public: onlineTraining.is_public,
+              }
+            : onlineTraining,
+        );
       }
 
       // 5. Progresso: carrega se usuário logado e acompanhamento ativo
@@ -204,6 +226,14 @@ export default function TrainingPlayerScreen() {
         }
       }
     } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        await offlineService.removeOfflineTraining(id);
+        setTraining(null);
+        setSteps([]);
+        setIsDownloaded(false);
+        setAccessDenied(true);
+        return;
+      }
       console.error('Erro ao carregar dados do treinamento:', error);
       const offlineData = await offlineService.getOfflineTraining(id);
       if (offlineData) {
@@ -214,7 +244,7 @@ export default function TrainingPlayerScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id, user, canTrackProgress, t]);
+  }, [id, authLoading, user, canTrackProgress, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -343,12 +373,21 @@ export default function TrainingPlayerScreen() {
     }
   };
 
-  if (loading) {
+  if (authLoading || !user || loading) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={styles.loadingText}>{t('training.player.loading')}</Text>
       </View>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <AccessDeniedView
+        backHref="/"
+        backLabel={t('training.player.backToCatalog')}
+      />
     );
   }
 
@@ -367,10 +406,8 @@ export default function TrainingPlayerScreen() {
     steps.length > 0 ? Math.round((completedStepIds.length / steps.length) * 100) : 0;
   const currentStep = steps[currentStepIndex];
   const isCurrentStepCompleted = currentStep ? completedStepIds.includes(currentStep.id) : false;
-  const isCreatorOrAdmin =
-    user?.role === 'admin' ||
-    user?.role === 'creator' ||
-    training.created_by === user?.id;
+  const canEdit = canEditTraining(user, training);
+  const canManageOwnership = canManageTrainingOwnership(user, training);
 
   const handleEditTraining = async () => {
     if (!training) return;
@@ -446,7 +483,7 @@ export default function TrainingPlayerScreen() {
               </Text>
             </TouchableOpacity>
 
-            {isCreatorOrAdmin && (
+            {canManageOwnership && (
               <TouchableOpacity
                 style={styles.editBtn}
                 onPress={() => router.push(`/training/${training.id}/progress` as any)}
@@ -456,7 +493,7 @@ export default function TrainingPlayerScreen() {
               </TouchableOpacity>
             )}
 
-            {isCreatorOrAdmin && (
+            {canManageOwnership && (
               <TouchableOpacity
                 style={styles.editBtn}
                 onPress={() => router.push(`/training/${training.id}/share` as any)}
@@ -466,7 +503,7 @@ export default function TrainingPlayerScreen() {
               </TouchableOpacity>
             )}
 
-            {isCreatorOrAdmin && (
+            {canEdit && (
               <TouchableOpacity
                 style={styles.editBtn}
                 onPress={handleEditTraining}

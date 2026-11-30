@@ -73,6 +73,7 @@ export interface Training {
   categories?: Category[];
   total_steps?: number;
   user_progress?: number;
+  permission_level?: PermissionLevel | null;
 }
 
 export interface TrainingStep {

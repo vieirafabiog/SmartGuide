@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
@@ -59,6 +59,11 @@ export interface AttachmentsRepository {
     patch: Partial<{ fileName: string; attOrder: number }>,
   ): Promise<AttachmentRecord | null>;
   deleteAttachment(attachmentId: string): Promise<{ deleted: boolean; storageKey: string | null }>;
+  isStorageKeyUsedByOtherTraining?(
+    storageKey: string,
+    trainingId: string,
+  ): Promise<boolean>;
+  isStorageKeyReferenced?(storageKey: string): Promise<boolean>;
   reorderAttachments(
     stepId: string,
     attachmentIds: readonly string[],
@@ -77,7 +82,15 @@ const attachmentIdParamSchema = z.object({
 
 const createAttachmentSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
-  storageKey: z.string().trim().min(1).max(512),
+  storageKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(512)
+    .refine(
+      (value) => !value.includes('..') && !value.startsWith('/') && !value.includes('\\'),
+      'storageKey must be a safe relative storage key',
+    ),
   fileUrl: z
     .string()
     .trim()
@@ -266,6 +279,30 @@ export function createDrizzleAttachmentsRepository(db: Database): AttachmentsRep
       return { deleted: true, storageKey: row.storageKey };
     },
 
+    async isStorageKeyUsedByOtherTraining(storageKey, trainingId) {
+      const rows = await db
+        .select({ id: stepAttachments.id })
+        .from(stepAttachments)
+        .innerJoin(trainingSteps, eq(stepAttachments.stepId, trainingSteps.id))
+        .where(
+          and(
+            eq(stepAttachments.storageKey, storageKey),
+            ne(trainingSteps.trainingId, trainingId),
+          ),
+        )
+        .limit(1);
+      return Boolean(rows[0]);
+    },
+
+    async isStorageKeyReferenced(storageKey) {
+      const rows = await db
+        .select({ id: stepAttachments.id })
+        .from(stepAttachments)
+        .where(eq(stepAttachments.storageKey, storageKey))
+        .limit(1);
+      return Boolean(rows[0]);
+    },
+
     async reorderAttachments(stepId, attachmentIds) {
       const uniqueIds = new Set(attachmentIds);
       if (uniqueIds.size !== attachmentIds.length) {
@@ -410,6 +447,19 @@ export function registerAttachmentRoutes(
         return reply.code(403).send({
           errorCode: 'FORBIDDEN',
           message: 'You do not have permission to add attachments to this step',
+        });
+      }
+
+      if (
+        repo.isStorageKeyUsedByOtherTraining &&
+        (await repo.isStorageKeyUsedByOtherTraining(
+          parsed.data.storageKey,
+          context.training.id,
+        ))
+      ) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Attachment storage key already belongs to another training',
         });
       }
 
@@ -594,16 +644,23 @@ export function registerAttachmentRoutes(
         });
       }
 
+      let cleanedStorageKey: string | null = null;
       if (result.storageKey) {
-        await Promise.allSettled([
-          deps.storage.deleteObject('step-attachments', result.storageKey),
-        ]);
+        const stillReferenced = repo.isStorageKeyReferenced
+          ? await repo.isStorageKeyReferenced(result.storageKey)
+          : false;
+        if (!stillReferenced) {
+          cleanedStorageKey = result.storageKey;
+          await Promise.allSettled([
+            deps.storage.deleteObject('step-attachments', result.storageKey),
+          ]);
+        }
       }
 
       return reply.code(200).send({
         deleted: true,
         id: params.data.attachmentId,
-        cleanedStorageKey: result.storageKey,
+        cleanedStorageKey,
       });
     },
   );

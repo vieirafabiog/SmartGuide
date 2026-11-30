@@ -13,6 +13,7 @@ import { storageService } from './storage.service';
 import { trainingsService } from './trainings.service';
 import { stepsService } from './steps.service';
 import {
+  clearAllWebOfflineMedia,
   deleteWebOfflineTrainingMedia,
   downloadAndStoreWebMedia,
   isWebOfflineUri,
@@ -344,6 +345,31 @@ export const offlineService = {
       }
     } catch (err) {
       console.error('Erro ao remover treinamento offline:', err);
+    }
+  },
+
+  // Limpa 100% dos treinamentos offline (ex.: no logout para evitar vazamento entre usuários)
+  async clearAllOfflineTrainings(): Promise<void> {
+    try {
+      const existingIndex = await AsyncStorage.getItem(OFFLINE_INDEX_KEY);
+      const ids: string[] = existingIndex ? JSON.parse(existingIndex) : [];
+
+      if (ids.length > 0) {
+        await AsyncStorage.multiRemove(ids.map((id) => `${OFFLINE_TRAINING_PREFIX}${id}`));
+      }
+      await AsyncStorage.removeItem(OFFLINE_INDEX_KEY);
+
+      if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
+        const rootDir = `${FileSystem.documentDirectory}offline_trainings/`;
+        const dirInfo = await FileSystem.getInfoAsync(rootDir);
+        if (dirInfo.exists) {
+          await FileSystem.deleteAsync(rootDir, { idempotent: true });
+        }
+      } else if (Platform.OS === 'web') {
+        await clearAllWebOfflineMedia();
+      }
+    } catch (err) {
+      console.error('Erro ao limpar cache offline:', err);
     }
   },
 };

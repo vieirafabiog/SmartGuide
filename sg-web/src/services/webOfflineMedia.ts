@@ -187,3 +187,30 @@ export async function deleteWebOfflineTrainingMedia(trainingId: string): Promise
     db.close();
   }
 }
+
+/**
+ * Clears every stored offline media Blob from IndexedDB and revokes all Object URLs
+ * (invoked on sign-out to prevent cross-user data leaks on shared devices).
+ */
+export async function clearAllWebOfflineMedia(): Promise<void> {
+  if (typeof URL !== 'undefined') {
+    for (const [id, entry] of objectUrlCache.entries()) {
+      URL.revokeObjectURL(entry.url);
+      objectUrlCache.delete(id);
+    }
+  }
+
+  if (!hasIndexedDb()) return;
+
+  const db = await openMediaDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Failed to clear offline media store'));
+    });
+  } finally {
+    db.close();
+  }
+}

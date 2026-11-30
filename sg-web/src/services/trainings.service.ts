@@ -1,4 +1,4 @@
-import type { Category, Training, TrainingStatus } from '@/types/database';
+import type { Category, PermissionLevel, Training, TrainingStatus } from '@/types/database';
 import { apiClient } from './apiClient';
 
 interface ApiTrainingCategory {
@@ -19,6 +19,7 @@ interface ApiTraining {
   creatorName?: string | null;
   categories?: ApiTrainingCategory[];
   stepCount?: number;
+  permissionLevel?: PermissionLevel | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -64,6 +65,7 @@ function mapTraining(raw: ApiTraining): Training {
     updated_at: raw.updatedAt,
     categories: raw.categories ? raw.categories.map(mapCategory) : [],
     total_steps: raw.stepCount ?? 0,
+    permission_level: raw.permissionLevel ?? null,
   };
 }
 

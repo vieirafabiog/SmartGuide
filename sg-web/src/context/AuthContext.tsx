@@ -5,6 +5,7 @@ import { syncLocaleFromProfile } from '@/i18n';
 import { checkMobileLicenseAccess } from '@/licensing/licenseGate';
 import { setUnauthorizedHandler } from '@/services/apiClient';
 import { authService } from '@/services/auth.service';
+import { offlineService } from '@/services/offline.service';
 import {
   clearServerConfig,
   discoverInstanceInfo,
@@ -44,6 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = useCallback(async () => {
     await authService.signOut();
     await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
+    await offlineService.clearAllOfflineTrainings();
     setUser(null);
   }, []);
 

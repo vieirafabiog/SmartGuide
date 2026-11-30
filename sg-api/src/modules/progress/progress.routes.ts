@@ -134,6 +134,11 @@ export interface ProgressRepository {
     trainingId: string,
     targetUserId: string,
   ): Promise<TrainingUserProgressDetail | null>;
+  isUserEligibleForPrivateTraining?(
+    trainingId: string,
+    createdBy: string,
+    targetUserId: string,
+  ): Promise<boolean>;
 }
 
 const trainingIdParamSchema = z.object({
@@ -596,6 +601,33 @@ export function createDrizzleProgressRepository(db: Database): ProgressRepositor
         summary,
       };
     },
+
+    async isUserEligibleForPrivateTraining(trainingId, createdBy, targetUserId) {
+      if (targetUserId === createdBy) return true;
+      const [permRow, progRow] = await Promise.all([
+        db
+          .select({ id: trainingPermissions.id })
+          .from(trainingPermissions)
+          .where(
+            and(
+              eq(trainingPermissions.trainingId, trainingId),
+              eq(trainingPermissions.userId, targetUserId),
+            ),
+          )
+          .limit(1),
+        db
+          .select({ id: trainingProgress.id })
+          .from(trainingProgress)
+          .where(
+            and(
+              eq(trainingProgress.trainingId, trainingId),
+              eq(trainingProgress.userId, targetUserId),
+            ),
+          )
+          .limit(1),
+      ]);
+      return Boolean(permRow[0] || progRow[0]);
+    },
   };
 }
 
@@ -738,6 +770,20 @@ export function registerProgressRoutes(
           errorCode: 'FORBIDDEN',
           message: 'Only training owners or administrators can inspect user progress details',
         });
+      }
+
+      if (!training.isPublic && actor.role !== 'admin' && repo.isUserEligibleForPrivateTraining) {
+        const eligible = await repo.isUserEligibleForPrivateTraining(
+          training.id,
+          training.createdBy,
+          params.data.userId,
+        );
+        if (!eligible) {
+          return reply.code(404).send({
+            errorCode: 'USER_NOT_FOUND',
+            message: 'User not found for this training',
+          });
+        }
       }
 
       const detail = await repo.getUserProgressDetail(params.data.id, params.data.userId);

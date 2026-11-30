@@ -25,6 +25,11 @@ import { Training, TrainingStatus } from '../../types/database';
 import { TrainingCard } from '../../components/TrainingCard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { offlineService } from '../../services/offline.service';
+import {
+  canCreateTraining,
+  canEditTraining,
+  canManageTrainingOwnership,
+} from '../../utils/permissions';
 
 export default function MyTrainingsScreen() {
   const { t } = useTranslation();
@@ -65,17 +70,13 @@ export default function MyTrainingsScreen() {
       if (allOffline.length > 0) {
         setDownloadedIds(allOffline.map((t) => t.id));
       }
-      const offlineMyTrainings = allOffline.filter(
-        (t) => !user?.id || t.created_by === user.id
-      );
+      const offlineMyTrainings = allOffline.filter((t) => canEditTraining(user, t));
 
       // Se estiver comprovadamente offline, exibe na hora sem esperar rede
       const isDefinitelyOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       if (isDefinitelyOffline) {
         setIsOfflineMode(true);
-        if (offlineMyTrainings.length > 0) {
-          setTrainings(offlineMyTrainings);
-        }
+        setTrainings(offlineMyTrainings);
         setLoading(false);
         setRefreshing(false);
         return;
@@ -95,25 +96,17 @@ export default function MyTrainingsScreen() {
       if (!Array.isArray(raceRes) && 'isTimeout' in raceRes) {
         console.warn('[MyTrainingsScreen] Conexão lenta ou offline. Exibindo treinamentos locais.');
         setIsOfflineMode(true);
-        if (offlineMyTrainings.length > 0) {
-          setTrainings(offlineMyTrainings);
-        }
+        setTrainings(offlineMyTrainings);
       } else {
         setIsOfflineMode(false);
         const list = Array.isArray(raceRes) ? raceRes : [];
-        setTrainings(
-          user?.role === 'admin'
-            ? list
-            : list.filter((t) => !user?.id || t.created_by === user.id),
-        );
+        setTrainings(list.filter((t) => canEditTraining(user, t)));
       }
     } catch (error) {
       console.error('Erro ao carregar meus treinamentos:', error);
       setIsOfflineMode(true);
       const allOffline = await offlineService.getAllOfflineTrainings();
-      if (allOffline.length > 0) {
-        setTrainings(allOffline);
-      }
+      setTrainings(allOffline.filter((t) => canEditTraining(user, t)));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -222,14 +215,16 @@ export default function MyTrainingsScreen() {
           <Text style={styles.screenSubtitle}>{t('myTrainings.subtitle')}</Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.createBtn}
-          onPress={() => router.push('/training/create')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add-circle" size={18} color={colors.textInverse} />
-          <Text style={styles.createBtnText}>{t('myTrainings.createButton')}</Text>
-        </TouchableOpacity>
+        {canCreateTraining(user) && (
+          <TouchableOpacity
+            style={styles.createBtn}
+            onPress={() => router.push('/training/create')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="add-circle" size={18} color={colors.textInverse} />
+            <Text style={styles.createBtnText}>{t('myTrainings.createButton')}</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Banner de Modo Offline */}
@@ -310,31 +305,37 @@ export default function MyTrainingsScreen() {
         </View>
       ) : (
         <View style={styles.grid}>
-          {trainings.map((training) => (
-            <View key={training.id} style={{ width: cardWidth }}>
-              <TrainingCard
-                training={training}
-                showAdminActions={true}
-                isDownloaded={downloadedIds.includes(training.id)}
-                onPress={() =>
-                  router.push({
-                    pathname: `/training/${training.id}`,
-                    params: { fromTrainings: 'true' },
-                  } as any)
-                }
-                onEditPress={() => handleEditTraining(training)}
-              />
+          {trainings.map((training) => {
+            const allowEdit = canEditTraining(user, training);
+            const allowDelete = canManageTrainingOwnership(user, training);
+            return (
+              <View key={training.id} style={{ width: cardWidth }}>
+                <TrainingCard
+                  training={training}
+                  showAdminActions={allowEdit}
+                  isDownloaded={downloadedIds.includes(training.id)}
+                  onPress={() =>
+                    router.push({
+                      pathname: `/training/${training.id}`,
+                      params: { fromTrainings: 'true' },
+                    } as any)
+                  }
+                  onEditPress={allowEdit ? () => handleEditTraining(training) : undefined}
+                />
 
-              {/* Botão de Excluir */}
-              <TouchableOpacity
-                style={styles.deleteLink}
-                onPress={() => handleDelete(training.id, training.title)}
-              >
-                <Ionicons name="trash-outline" size={14} color={colors.danger} />
-                <Text style={styles.deleteLinkText}>Excluir treinamento</Text>
-              </TouchableOpacity>
-            </View>
-          ))}
+                {/* Botão de Excluir (apenas proprietário ou admin) */}
+                {allowDelete && (
+                  <TouchableOpacity
+                    style={styles.deleteLink}
+                    onPress={() => handleDelete(training.id, training.title)}
+                  >
+                    <Ionicons name="trash-outline" size={14} color={colors.danger} />
+                    <Text style={styles.deleteLinkText}>Excluir treinamento</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })}
         </View>
       )}
     </ScrollView>

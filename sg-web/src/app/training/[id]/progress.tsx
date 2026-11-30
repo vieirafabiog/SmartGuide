@@ -19,10 +19,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import { AccessDeniedView } from '../../../components/AccessDeniedView';
 import { Footer } from '../../../components/Footer';
 import { Header } from '../../../components/Header';
 import { colors } from '../../../constants/colors';
+import { useAuth } from '../../../context/AuthContext';
 import { formatLocalizedDate, translateApiError } from '../../../i18n/errorMapper';
+import { ApiError } from '../../../services/apiClient';
 import {
   progressService,
   type TrainingUserProgressDetail,
@@ -33,6 +36,7 @@ import {
 } from '../../../services/progress.service';
 import { trainingsService } from '../../../services/trainings.service';
 import type { Training } from '../../../types/database';
+import { canManageTrainingOwnership } from '../../../utils/permissions';
 
 type StatusFilter = 'all' | UserProgressStatus;
 
@@ -43,12 +47,14 @@ export default function TrainingProgressScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user, isLoading: authLoading } = useAuth();
 
   const [training, setTraining] = useState<Training | null>(null);
   const [report, setReport] = useState<TrainingUsersProgressReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshingList, setRefreshingList] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -73,18 +79,31 @@ export default function TrainingProgressScreen() {
 
   const hasLoadedOnceRef = useRef(false);
 
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [authLoading, user, router]);
+
   const loadTrainingHeader = useCallback(async () => {
-    if (!id) return;
+    if (!id || authLoading || !user) return;
     try {
       const data = await trainingsService.getTrainingById(id);
       setTraining(data);
-    } catch {
-      // Non-fatal: report still loads below
+      if (!canManageTrainingOwnership(user, data)) {
+        setAccessDenied(true);
+        setLoading(false);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setAccessDenied(true);
+        setLoading(false);
+      }
     }
-  }, [id]);
+  }, [id, authLoading, user]);
 
   const loadReport = useCallback(async () => {
-    if (!id) return;
+    if (!id || authLoading || !user || accessDenied) return;
     try {
       if (!hasLoadedOnceRef.current) setLoading(true);
       else setRefreshingList(true);
@@ -100,12 +119,17 @@ export default function TrainingProgressScreen() {
       hasLoadedOnceRef.current = true;
       setReport(data);
     } catch (err) {
-      setErrorMessage(translateApiError(err, 'training.progressReport.loadError'));
+      if (err instanceof ApiError && err.status === 403) {
+        setAccessDenied(true);
+        setReport(null);
+      } else {
+        setErrorMessage(translateApiError(err, 'training.progressReport.loadError'));
+      }
     } finally {
       setLoading(false);
       setRefreshingList(false);
     }
-  }, [id, page, debouncedSearch, statusFilter, sortBy]);
+  }, [id, authLoading, user, accessDenied, page, debouncedSearch, statusFilter, sortBy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -194,6 +218,27 @@ export default function TrainingProgressScreen() {
   };
 
   const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 24 : 32;
+
+  if (authLoading || !user) {
+    return (
+      <View style={styles.screen}>
+        <Header />
+        <View style={styles.centeredBox}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+        <Footer />
+      </View>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <AccessDeniedView
+        backHref={id ? `/training/${id}` : '/'}
+        backLabel={t('training.progressReport.backToTraining')}
+      />
+    );
+  }
 
   return (
     <View style={styles.screen}>

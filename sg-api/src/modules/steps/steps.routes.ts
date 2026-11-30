@@ -73,6 +73,7 @@ export interface StepsRepository {
     deleted: boolean;
     attachmentStorageKeys: string[];
   }>;
+  filterUnreferencedAttachmentKeys?(storageKeys: readonly string[]): Promise<string[]>;
   reorderSteps(
     trainingId: string,
     stepIds: readonly string[],
@@ -321,6 +322,16 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
           ],
         };
       });
+    },
+
+    async filterUnreferencedAttachmentKeys(storageKeys) {
+      if (storageKeys.length === 0) return [];
+      const referencedRows = await db
+        .select({ storageKey: stepAttachments.storageKey })
+        .from(stepAttachments)
+        .where(inArray(stepAttachments.storageKey, [...storageKeys]));
+      const referenced = new Set(referencedRows.map((row) => row.storageKey));
+      return storageKeys.filter((key) => !referenced.has(key));
     },
 
     async reorderSteps(trainingId, stepIds) {
@@ -621,16 +632,21 @@ export function registerStepsRoutes(
         });
       }
 
-      if (result.attachmentStorageKeys.length > 0) {
+      const keysToDelete =
+        result.attachmentStorageKeys.length > 0 && repo.filterUnreferencedAttachmentKeys
+          ? await repo.filterUnreferencedAttachmentKeys(result.attachmentStorageKeys)
+          : result.attachmentStorageKeys;
+
+      if (keysToDelete.length > 0) {
         await Promise.allSettled([
-          deps.storage.deleteObjects('step-attachments', result.attachmentStorageKeys),
+          deps.storage.deleteObjects('step-attachments', keysToDelete),
         ]);
       }
 
       return reply.code(200).send({
         deleted: true,
         id: params.data.stepId,
-        cleanedAttachmentKeys: result.attachmentStorageKeys,
+        cleanedAttachmentKeys: keysToDelete,
       });
     },
   );

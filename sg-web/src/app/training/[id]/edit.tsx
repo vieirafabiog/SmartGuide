@@ -22,6 +22,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors } from '../../../constants/colors';
+import { useAuth } from '../../../context/AuthContext';
 import { translateApiError } from '../../../i18n/errorMapper';
 import { stepsService } from '../../../services/steps.service';
 import { trainingsService } from '../../../services/trainings.service';
@@ -31,12 +32,15 @@ import { attachmentsService } from '../../../services/attachments.service';
 import { Training, TrainingStep, StepAttachment, Category, TrainingStatus } from '../../../types/database';
 import { RichTextEditor } from '../../../components/RichTextEditor';
 import { FilePicker, PickedFileItem } from '../../../components/FilePicker';
+import { AccessDeniedView } from '../../../components/AccessDeniedView';
+import { canEditTraining } from '../../../utils/permissions';
 
 export default function EditTrainingStepsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
+  const { user, isLoading: authLoading } = useAuth();
 
   const topPadding = Platform.OS !== 'web' ? insets.top + 10 : 16;
   const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 24 : 32;
@@ -47,6 +51,7 @@ export default function EditTrainingStepsScreen() {
   const [training, setTraining] = useState<Training | null>(null);
   const [steps, setSteps] = useState<TrainingStep[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   // --- Campos de edição dos detalhes do treinamento ---
   const [detailTitle, setDetailTitle] = useState('');
@@ -69,13 +74,27 @@ export default function EditTrainingStepsScreen() {
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [savingStep, setSavingStep] = useState(false);
 
-  // Carrega os dados do treinamento, etapas e categorias
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [authLoading, user, router]);
+
+  // Carrega os dados do treinamento, valida permissão de edição e carrega etapas/categorias
   const loadAll = useCallback(async () => {
-    if (!id) return;
+    if (!id || authLoading || !user) return;
     try {
       setLoading(true);
-      const [tData, sData, cats] = await Promise.all([
-        trainingsService.getTrainingById(id),
+      setAccessDenied(false);
+
+      const tData = await trainingsService.getTrainingById(id);
+      if (!tData || !canEditTraining(user, tData)) {
+        setTraining(null);
+        setAccessDenied(true);
+        return;
+      }
+
+      const [sData, cats] = await Promise.all([
         stepsService.getSteps(id),
         categoriesService.getCategories(),
       ]);
@@ -83,58 +102,58 @@ export default function EditTrainingStepsScreen() {
       setSteps(sData);
       setAvailableCategories(cats);
 
-      if (tData) {
-        setDetailTitle(tData.title);
-        setDetailDescription(tData.description);
-        setDetailCoverUrl(tData.cover_url || '');
-        const resolvedCover = await storageService.resolveMediaUrl(tData.cover_url);
-        setDetailCoverPreviewUrl(resolvedCover);
-        setDetailStatus(tData.status);
-        setDetailIsPublic(tData.is_public);
-        setSelectedCategoryIds((tData.categories || []).map((c) => c.id));
+      setDetailTitle(tData.title);
+      setDetailDescription(tData.description);
+      setDetailCoverUrl(tData.cover_url || '');
+      const resolvedCover = await storageService.resolveMediaUrl(tData.cover_url);
+      setDetailCoverPreviewUrl(resolvedCover);
+      setDetailStatus(tData.status);
+      setDetailIsPublic(tData.is_public);
+      setSelectedCategoryIds((tData.categories || []).map((c) => c.id));
 
-        // Se estiver arquivado, solicita confirmação para desarquivar antes de permitir edição
-        if (tData.status === 'archived') {
-          const doUnarchive = async () => {
-            try {
-              const updated = await trainingsService.updateTraining(id, { status: 'draft' });
-              setDetailStatus(updated.status);
-              setTraining((prev) => (prev ? { ...prev, status: updated.status } : prev));
-              alert(t('training.edit.unarchivedSuccess'));
-            } catch (err: unknown) {
-              alert(translateApiError(err, 'errors.unknownError'));
-              router.back();
-            }
-          };
-
-          if (typeof window !== 'undefined' && window.confirm) {
-            if (
-              window.confirm(
-                t('training.edit.archivedPromptMessage')
-              )
-            ) {
-              await doUnarchive();
-            } else {
-              router.back();
-            }
-          } else {
-            Alert.alert(
-              t('training.edit.archivedPromptTitle'),
-              t('training.edit.archivedPromptMessage'),
-              [
-                { text: t('common.cancel'), style: 'cancel', onPress: () => router.back() },
-                { text: t('training.edit.unarchiveAndEdit'), onPress: doUnarchive },
-              ]
-            );
+      // Se estiver arquivado, solicita confirmação para desarquivar antes de permitir edição
+      if (tData.status === 'archived') {
+        const doUnarchive = async () => {
+          try {
+            const updated = await trainingsService.updateTraining(id, { status: 'draft' });
+            setDetailStatus(updated.status);
+            setTraining((prev) => (prev ? { ...prev, status: updated.status } : prev));
+            alert(t('training.edit.unarchivedSuccess'));
+          } catch (err: unknown) {
+            alert(translateApiError(err, 'errors.unknownError'));
+            router.back();
           }
+        };
+
+        if (typeof window !== 'undefined' && window.confirm) {
+          if (
+            window.confirm(
+              t('training.edit.archivedPromptMessage')
+            )
+          ) {
+            await doUnarchive();
+          } else {
+            router.back();
+          }
+        } else {
+          Alert.alert(
+            t('training.edit.archivedPromptTitle'),
+            t('training.edit.archivedPromptMessage'),
+            [
+              { text: t('common.cancel'), style: 'cancel', onPress: () => router.back() },
+              { text: t('training.edit.unarchiveAndEdit'), onPress: doUnarchive },
+            ]
+          );
         }
       }
     } catch (error) {
       console.error('Erro ao carregar editor:', error);
+      setTraining(null);
+      setAccessDenied(true);
     } finally {
       setLoading(false);
     }
-  }, [id, router, t]);
+  }, [id, authLoading, user, router, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -180,7 +199,9 @@ export default function EditTrainingStepsScreen() {
     const file = files[0];
     try {
       setIsUploadingCover(true);
-      const uploaded = await storageService.uploadMedia('training-covers', file);
+      const uploaded = await storageService.uploadMedia('training-covers', file, undefined, {
+        trainingId: id,
+      });
       setDetailCoverUrl(uploaded.url);
       const resolved = await storageService.resolveMediaUrl(uploaded.signedUrl || uploaded.url);
       setDetailCoverPreviewUrl(resolved);
@@ -245,7 +266,9 @@ export default function EditTrainingStepsScreen() {
     try {
       setIsUploadingMedia(true);
       for (const file of files) {
-        const result = await storageService.uploadMedia('step-attachments', file);
+        const result = await storageService.uploadMedia('step-attachments', file, undefined, {
+          trainingId: id,
+        });
         if (editingStepId) {
           const attachment = await attachmentsService.createAttachment(editingStepId, {
             fileName: result.fileName,
@@ -429,12 +452,21 @@ export default function EditTrainingStepsScreen() {
     await persistStepOrder(previousSteps, nextSteps);
   };
 
-  if (loading) {
+  if (authLoading || !user || loading) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={styles.loadingText}>{t('common.loading')}</Text>
       </View>
+    );
+  }
+
+  if (accessDenied || !training || !canEditTraining(user, training)) {
+    return (
+      <AccessDeniedView
+        backHref={id ? `/training/${id}` : '/'}
+        backLabel={t('training.edit.backToPlayer')}
+      />
     );
   }
 

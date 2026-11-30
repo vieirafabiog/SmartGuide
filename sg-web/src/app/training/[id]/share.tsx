@@ -19,10 +19,13 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors } from '../../../constants/colors';
+import { useAuth } from '../../../context/AuthContext';
 import { translateApiError } from '../../../i18n/errorMapper';
 import { sharingService, ShareableUser } from '../../../services/sharing.service';
 import { trainingsService } from '../../../services/trainings.service';
 import { Training, TrainingPermission, PermissionLevel } from '../../../types/database';
+import { AccessDeniedView } from '../../../components/AccessDeniedView';
+import { canManageTrainingOwnership } from '../../../utils/permissions';
 
 const PERMISSION_META: Record<PermissionLevel, { labelKey: string; descKey: string; color: string }> = {
   owner: {
@@ -47,6 +50,7 @@ export default function ShareTrainingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user, isLoading: authLoading } = useAuth();
 
   const topPadding = Platform.OS !== 'web' ? insets.top + 10 : 16;
   const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 24 : 32;
@@ -54,6 +58,7 @@ export default function ShareTrainingScreen() {
   const [training, setTraining] = useState<Training | null>(null);
   const [permissions, setPermissions] = useState<TrainingPermission[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   // Busca de colaboradores com debounce
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,23 +71,39 @@ export default function ShareTrainingScreen() {
   const [invitePermission, setInvitePermission] = useState<PermissionLevel>('viewer');
   const [inviting, setInviting] = useState(false);
 
-  // Carrega os dados do treinamento e permissões
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [authLoading, user, router]);
+
+  // Carrega os dados do treinamento, valida propriedade e carrega permissões
   const loadData = useCallback(async () => {
-    if (!id) return;
+    if (!id || authLoading || !user) return;
     try {
       setLoading(true);
-      const [trainingData, permsData] = await Promise.all([
-        trainingsService.getTrainingById(id),
-        sharingService.getPermissions(id),
-      ]);
+      setAccessDenied(false);
+
+      const trainingData = await trainingsService.getTrainingById(id);
+      if (!trainingData || !canManageTrainingOwnership(user, trainingData)) {
+        setTraining(null);
+        setPermissions([]);
+        setAccessDenied(true);
+        return;
+      }
+
+      const permsData = await sharingService.getPermissions(id);
       setTraining(trainingData);
       setPermissions(permsData.permissions);
     } catch (error) {
       console.error('Erro ao carregar compartilhamentos:', error);
+      setTraining(null);
+      setPermissions([]);
+      setAccessDenied(true);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, authLoading, user]);
 
   useEffect(() => {
     let cancelled = false;
@@ -205,12 +226,21 @@ export default function ShareTrainingScreen() {
     }
   };
 
-  if (loading) {
+  if (authLoading || !user || loading) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={styles.loadingText}>{t('common.loading')}</Text>
       </View>
+    );
+  }
+
+  if (accessDenied || !training || !canManageTrainingOwnership(user, training)) {
+    return (
+      <AccessDeniedView
+        backHref={id ? `/training/${id}` : '/'}
+        backLabel={t('training.share.backToTraining')}
+      />
     );
   }
 

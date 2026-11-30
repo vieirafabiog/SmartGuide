@@ -29,11 +29,13 @@ import { storageService } from '../../services/storage.service';
 import { Category, TrainingStatus } from '../../types/database';
 import { RichTextEditor } from '../../components/RichTextEditor';
 import { FilePicker, PickedFileItem } from '../../components/FilePicker';
+import { AccessDeniedView } from '../../components/AccessDeniedView';
+import { canCreateTraining } from '../../utils/permissions';
 
 export default function CreateTrainingScreen() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const insets = useSafeAreaInsets();
 
   const topPadding = Platform.OS !== 'web' ? insets.top + 10 : 16;
@@ -51,16 +53,18 @@ export default function CreateTrainingScreen() {
   const [availableCategories, setAvailableCategories] = useState<Category[]>([]);
   const [saving, setSaving] = useState(false);
 
-  // Verifica permissão para criar treinamentos (Admin ou Criador)
-  useEffect(() => {
-    if (user && !['admin', 'creator'].includes(user.role)) {
-      alert(t('training.create.permissionDenied'));
-      router.back();
-    }
-  }, [user, router, t]);
+  const allowedToCreate = canCreateTraining(user);
 
-  // Carrega categorias disponíveis da instância
+  // Redireciona se não estiver autenticado
   useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [authLoading, user, router]);
+
+  // Carrega categorias disponíveis da instância apenas se autorizado
+  useEffect(() => {
+    if (authLoading || !allowedToCreate) return;
     let cancelled = false;
     async function fetchCategories() {
       try {
@@ -70,11 +74,11 @@ export default function CreateTrainingScreen() {
         console.error('Erro ao carregar categorias:', err);
       }
     }
-    fetchCategories();
+    void fetchCategories();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authLoading, allowedToCreate]);
 
   // Upload da imagem de capa para o storage local/S3 da API
   const handleCoverUpload = async (files: PickedFileItem[]) => {
@@ -128,6 +132,18 @@ export default function CreateTrainingScreen() {
       setSaving(false);
     }
   };
+
+  if (authLoading || !user) {
+    return (
+      <View style={[styles.container, { alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!allowedToCreate) {
+    return <AccessDeniedView message={t('training.create.permissionDenied')} />;
+  }
 
   return (
     <ScrollView

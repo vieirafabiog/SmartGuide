@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hashPassword } from 'better-auth/crypto';
-import { asc, count, desc, eq } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ne } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Database } from '../../db/index.js';
@@ -68,6 +68,8 @@ export interface ExternalApiRepository {
       preferredLocale: SupportedLocale;
     }>,
   ): Promise<ExternalUserRecord | null>;
+  findUserById?(id: string): Promise<ExternalUserRecord | null>;
+  countOtherActiveAdmins?(excludeUserId: string): Promise<number>;
   listTrainings(
     page: number,
     pageSize: number,
@@ -251,6 +253,38 @@ export function createDrizzleExternalApiRepository(db: Database): ExternalApiRep
       return updated[0] ?? null;
     },
 
+    async findUserById(id) {
+      const rows = await db
+        .select({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          isActive: user.isActive,
+          preferredLocale: user.preferredLocale,
+          createdAt: user.createdAt,
+          updatedAt: user.updatedAt,
+        })
+        .from(user)
+        .where(eq(user.id, id))
+        .limit(1);
+      return rows[0] ?? null;
+    },
+
+    async countOtherActiveAdmins(excludeUserId) {
+      const rows = await db
+        .select({ total: count() })
+        .from(user)
+        .where(
+          and(
+            eq(user.role, 'admin'),
+            eq(user.isActive, true),
+            ne(user.id, excludeUserId),
+          ),
+        );
+      return Number(rows[0]?.total ?? 0);
+    },
+
     async listTrainings(page, pageSize) {
       const totalRows = await db.select({ total: count() }).from(trainings);
       const total = Number(totalRows[0]?.total ?? 0);
@@ -420,6 +454,32 @@ export function registerExternalApiRoutes(
           errorCode: 'INVALID_REQUEST',
           message: bodyParsed.error.issues.map((i) => i.message).join('; '),
         });
+      }
+
+      if (repo.findUserById && repo.countOtherActiveAdmins) {
+        const target = await repo.findUserById(params.data.id);
+        if (!target) {
+          return reply.code(404).send({
+            errorCode: 'USER_NOT_FOUND',
+            message: 'User not found',
+          });
+        }
+
+        const removesAdminPrivileges =
+          target.role === 'admin' &&
+          target.isActive &&
+          ((bodyParsed.data.role !== undefined && bodyParsed.data.role !== 'admin') ||
+            bodyParsed.data.isActive === false);
+
+        if (removesAdminPrivileges) {
+          const otherAdmins = await repo.countOtherActiveAdmins(params.data.id);
+          if (otherAdmins === 0) {
+            return reply.code(400).send({
+              errorCode: 'LAST_ADMIN_REQUIRED',
+              message: 'At least one active administrator must remain in the instance',
+            });
+          }
+        }
       }
 
       const updated = await repo.updateUser(params.data.id, bodyParsed.data);

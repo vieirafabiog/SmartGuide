@@ -26,6 +26,7 @@ export const storageService = {
     bucket: StorageBucket,
     file: File | Blob | NativeUploadFile,
     fileName?: string,
+    options?: { trainingId?: string },
   ): Promise<UploadedMediaResult> {
     const formData = new FormData();
 
@@ -42,8 +43,13 @@ export const storageService = {
       } as unknown as Blob);
     }
 
+    const params = new URLSearchParams({ bucket });
+    if (options?.trainingId) {
+      params.set('trainingId', options.trainingId);
+    }
+
     return apiClient.uploadFormData<UploadedMediaResult>(
-      `/api/v1/media/upload?bucket=${encodeURIComponent(bucket)}`,
+      `/api/v1/media/upload?${params.toString()}`,
       formData,
       { timeoutMs: 120_000 },
     );

@@ -1,17 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AccessDeniedView } from '../components/AccessDeniedView';
 import { Footer } from '../components/Footer';
 import { Header } from '../components/Header';
 import { colors } from '../constants/colors';
 import { useAuth } from '../context/AuthContext';
 import { getApiBaseUrl } from '../services/serverConfig.service';
+import { canManageInstance } from '../utils/permissions';
 
 export default function SwaggerScreen() {
   const router = useRouter();
-  const { serverUrl } = useAuth();
+  const { user, isLoading, serverUrl } = useAuth();
   const [apiBaseUrl, setApiBaseUrl] = useState(serverUrl || '');
+
+  useEffect(() => {
+    if (!isLoading && !user) {
+      router.replace('/(auth)/login' as never);
+    }
+  }, [isLoading, user, router]);
 
   useEffect(() => {
     let active = true;
@@ -22,6 +30,18 @@ export default function SwaggerScreen() {
       active = false;
     };
   }, [serverUrl]);
+
+  if (isLoading || !user) {
+    return (
+      <View style={[styles.container, { alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!canManageInstance(user)) {
+    return <AccessDeniedView />;
+  }
 
   const docsUrl = `${apiBaseUrl.replace(/\/+$/, '')}/docs`;
 

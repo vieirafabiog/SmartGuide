@@ -6,6 +6,7 @@ import {
   eq,
   exists,
   inArray,
+  ne,
   or,
   sql,
   type SQL,
@@ -120,6 +121,12 @@ export interface TrainingsRepository {
   findByIdForActor(trainingId: string, actorId: string): Promise<TrainingRecord | null>;
   getAccessSnapshot(trainingId: string, actorId: string): Promise<TrainingAccessSnapshot | null>;
   countExistingCategories(categoryIds: readonly string[]): Promise<number>;
+  isCoverKeyOwnedByOtherTraining?(
+    coverKey: string,
+    excludeTrainingId?: string,
+  ): Promise<boolean>;
+  isCoverKeyReferenced?(coverKey: string): Promise<boolean>;
+  filterUnreferencedAttachmentKeys?(storageKeys: readonly string[]): Promise<string[]>;
   createTraining(input: {
     title: string;
     description: string;
@@ -297,7 +304,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
       const conditions: SQL[] = [];
 
       if (input.actorRole !== 'admin') {
-        const hasPermission = exists(
+        const hasEditPermission = exists(
           db
             .select({ id: trainingPermissions.id })
             .from(trainingPermissions)
@@ -305,6 +312,20 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
               and(
                 eq(trainingPermissions.trainingId, trainings.id),
                 eq(trainingPermissions.userId, input.actorId),
+                inArray(trainingPermissions.permission, ['owner', 'editor']),
+              ),
+            ),
+        );
+
+        const hasViewerPermission = exists(
+          db
+            .select({ id: trainingPermissions.id })
+            .from(trainingPermissions)
+            .where(
+              and(
+                eq(trainingPermissions.trainingId, trainings.id),
+                eq(trainingPermissions.userId, input.actorId),
+                eq(trainingPermissions.permission, 'viewer'),
               ),
             ),
         );
@@ -314,10 +335,16 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           eq(trainings.isPublic, true),
         );
 
+        const isNonArchivedSharedViewer = and(
+          ne(trainings.status, 'archived'),
+          hasViewerPermission,
+        );
+
         const visibilityCondition = or(
           isPublishedPublic,
           eq(trainings.createdBy, input.actorId),
-          hasPermission,
+          hasEditPermission,
+          isNonArchivedSharedViewer,
         );
         if (visibilityCondition) {
           conditions.push(visibilityCondition);
@@ -521,6 +548,41 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
       return Number(rows[0]?.total ?? 0);
     },
 
+    async isCoverKeyOwnedByOtherTraining(
+      coverKey: string,
+      excludeTrainingId?: string,
+    ): Promise<boolean> {
+      const mediaPath = `${COVER_MEDIA_PREFIX}${coverKey}`;
+      const rows = await db
+        .select({ id: trainings.id, coverUrl: trainings.coverUrl })
+        .from(trainings)
+        .where(sql`${trainings.coverUrl} LIKE ${`%${mediaPath}%`}`);
+
+      return rows.some((row) => {
+        if (excludeTrainingId && row.id === excludeTrainingId) return false;
+        return extractTrainingCoverStorageKey(row.coverUrl) === coverKey;
+      });
+    },
+
+    async isCoverKeyReferenced(coverKey: string): Promise<boolean> {
+      const mediaPath = `${COVER_MEDIA_PREFIX}${coverKey}`;
+      const rows = await db
+        .select({ coverUrl: trainings.coverUrl })
+        .from(trainings)
+        .where(sql`${trainings.coverUrl} LIKE ${`%${mediaPath}%`}`);
+      return rows.some((row) => extractTrainingCoverStorageKey(row.coverUrl) === coverKey);
+    },
+
+    async filterUnreferencedAttachmentKeys(storageKeys: readonly string[]): Promise<string[]> {
+      if (storageKeys.length === 0) return [];
+      const referencedRows = await db
+        .select({ storageKey: stepAttachments.storageKey })
+        .from(stepAttachments)
+        .where(inArray(stepAttachments.storageKey, [...storageKeys]));
+      const referenced = new Set(referencedRows.map((row) => row.storageKey));
+      return storageKeys.filter((key) => !referenced.has(key));
+    },
+
     async createTraining(input): Promise<TrainingRecord> {
       const createdId = await db.transaction(async (tx) => {
         const inserted = await tx
@@ -715,6 +777,17 @@ export class TrainingsService {
       }
     }
 
+    if (input.coverUrl && this.repo.isCoverKeyOwnedByOtherTraining) {
+      const coverKey = extractTrainingCoverStorageKey(input.coverUrl);
+      if (coverKey && (await this.repo.isCoverKeyOwnedByOtherTraining(coverKey))) {
+        throw new TrainingServiceError(
+          403,
+          'FORBIDDEN',
+          'Cover media already belongs to another training',
+        );
+      }
+    }
+
     return this.repo.createTraining({
       title: input.title,
       description: sanitizeRichTextHtml(input.description ?? ''),
@@ -772,7 +845,22 @@ export class TrainingsService {
     if (input.description !== undefined) {
       patch.description = sanitizeRichTextHtml(input.description);
     }
-    if (input.coverUrl !== undefined) patch.coverUrl = input.coverUrl;
+    if (input.coverUrl !== undefined) {
+      if (input.coverUrl && this.repo.isCoverKeyOwnedByOtherTraining) {
+        const coverKey = extractTrainingCoverStorageKey(input.coverUrl);
+        if (
+          coverKey &&
+          (await this.repo.isCoverKeyOwnedByOtherTraining(coverKey, input.trainingId))
+        ) {
+          throw new TrainingServiceError(
+            403,
+            'FORBIDDEN',
+            'Cover media already belongs to another training',
+          );
+        }
+      }
+      patch.coverUrl = input.coverUrl;
+    }
     if (input.status !== undefined) patch.status = input.status;
     if (input.isPublic !== undefined) patch.isPublic = input.isPublic;
 
@@ -819,8 +907,19 @@ export class TrainingsService {
       throw new TrainingServiceError(404, 'TRAINING_NOT_FOUND', 'Training not found');
     }
 
-    const coverKey = extractTrainingCoverStorageKey(result.coverUrl);
-    const attachmentKeys = [...new Set(result.attachmentStorageKeys.filter(Boolean))];
+    const rawCoverKey = extractTrainingCoverStorageKey(result.coverUrl);
+    const coverKey =
+      rawCoverKey && this.repo.isCoverKeyReferenced
+        ? (await this.repo.isCoverKeyReferenced(rawCoverKey))
+          ? null
+          : rawCoverKey
+        : rawCoverKey;
+
+    const rawAttachmentKeys = [...new Set(result.attachmentStorageKeys.filter(Boolean))];
+    const attachmentKeys =
+      rawAttachmentKeys.length > 0 && this.repo.filterUnreferencedAttachmentKeys
+        ? await this.repo.filterUnreferencedAttachmentKeys(rawAttachmentKeys)
+        : rawAttachmentKeys;
 
     const cleanupTasks: Promise<void>[] = [];
     if (coverKey) {

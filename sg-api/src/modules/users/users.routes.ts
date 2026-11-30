@@ -11,6 +11,7 @@ import {
   apiKeys,
   categories,
   SUPPORTED_LOCALES,
+  trainingPermissions,
   trainings,
   trainingSteps,
   user,
@@ -49,6 +50,7 @@ export interface AdminStats {
 }
 
 export interface UsersRepository {
+  canSearchUsers?(userId: string, role: UserRole): Promise<boolean>;
   searchActiveUsers(query: string, limit: number): Promise<UserSearchRecord[]>;
   listUsers(params: {
     page: number;
@@ -93,6 +95,21 @@ const safeUserColumns = {
 
 export function createDrizzleUsersRepository(db: Database): UsersRepository {
   return {
+    async canSearchUsers(userId, role) {
+      if (role === 'admin' || role === 'creator') return true;
+      const ownedPerm = await db
+        .select({ id: trainingPermissions.id })
+        .from(trainingPermissions)
+        .where(
+          and(
+            eq(trainingPermissions.userId, userId),
+            eq(trainingPermissions.permission, 'owner'),
+          ),
+        )
+        .limit(1);
+      return Boolean(ownedPerm[0]);
+    },
+
     async searchActiveUsers(query, limit) {
       const conditions: SQL[] = [eq(user.isActive, true)];
       if (query.trim()) {
@@ -311,6 +328,17 @@ export function registerUsersRoutes(
     '/api/v1/users/search',
     { preHandler: [guards.requireAuth] },
     async (request: FastifyRequest, reply: FastifyReply) => {
+      const actor = request.currentUser!;
+      const allowed = repo.canSearchUsers
+        ? await repo.canSearchUsers(actor.id, actor.role)
+        : actor.role === 'admin' || actor.role === 'creator';
+      if (!allowed) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Only administrators, creators, or training owners can search users',
+        });
+      }
+
       const parsed = searchQuerySchema.safeParse(request.query);
       if (!parsed.success) {
         return reply.code(400).send({

@@ -41,7 +41,8 @@ export function canViewTraining(
 ): boolean {
   if (role === 'admin') return true;
   if (training.createdBy === userId) return true;
-  if (permissionLevel !== null) return true;
+  if (permissionLevel === 'owner' || permissionLevel === 'editor') return true;
+  if (permissionLevel === 'viewer') return training.status !== 'archived';
   return training.status === 'published' && training.isPublic;
 }
 

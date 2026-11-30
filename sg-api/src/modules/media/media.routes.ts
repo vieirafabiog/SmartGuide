@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import '@fastify/multipart';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, like, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
-import { canViewTraining } from '../../auth/permissions.js';
+import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
 import type { AppEnv } from '../../config/env.js';
 import type { Database } from '../../db/index.js';
 import {
@@ -180,7 +180,7 @@ async function checkDatabaseMediaAccess(
         eq(trainingPermissions.userId, user.id),
       ),
     )
-    .where(eq(trainings.coverUrl, mediaUrl));
+    .where(or(eq(trainings.coverUrl, mediaUrl), like(trainings.coverUrl, `%${mediaUrl}%`)));
 
   if (coverRows.length === 0) {
     return user.role === 'creator';
@@ -216,9 +216,9 @@ export function registerMediaRoutes(
 
   app.post(
     '/api/v1/media/upload',
-    { preHandler: [guards.requireAuth, guards.requireRole(['admin', 'creator'])] },
+    { preHandler: [guards.requireAuth] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const query = request.query as { bucket?: string };
+      const query = request.query as { bucket?: string; trainingId?: string };
       const requestedBucket = query.bucket ?? 'step-attachments';
 
       if (!isValidBucket(requestedBucket)) {
@@ -228,10 +228,68 @@ export function registerMediaRoutes(
         });
       }
 
-      if (requestedBucket === 'instance-assets' && request.currentUser?.role !== 'admin') {
+      const actor = request.currentUser!;
+      if (requestedBucket === 'instance-assets') {
+        if (actor.role !== 'admin') {
+          return reply.code(403).send({
+            errorCode: 'FORBIDDEN',
+            message: 'Only administrators can upload instance assets',
+          });
+        }
+      } else if (query.trainingId) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.trainingId)) {
+          return reply.code(400).send({
+            errorCode: 'INVALID_ID',
+            message: 'trainingId must be a valid UUID',
+          });
+        }
+        if (actor.role !== 'admin') {
+          if (!deps.db) {
+            return reply.code(403).send({
+              errorCode: 'FORBIDDEN',
+              message: 'Insufficient permissions',
+            });
+          }
+          const tRows = await deps.db
+            .select({ createdBy: trainings.createdBy })
+            .from(trainings)
+            .where(eq(trainings.id, query.trainingId))
+            .limit(1);
+          const target = tRows[0];
+          if (!target) {
+            return reply.code(404).send({
+              errorCode: 'TRAINING_NOT_FOUND',
+              message: 'Training not found',
+            });
+          }
+          const permRows = await deps.db
+            .select({ permission: trainingPermissions.permission })
+            .from(trainingPermissions)
+            .where(
+              and(
+                eq(trainingPermissions.trainingId, query.trainingId),
+                eq(trainingPermissions.userId, actor.id),
+              ),
+            )
+            .limit(1);
+          if (
+            !canEditTraining(
+              actor.role,
+              actor.id,
+              { createdBy: target.createdBy },
+              permRows[0]?.permission ?? null,
+            )
+          ) {
+            return reply.code(403).send({
+              errorCode: 'FORBIDDEN',
+              message: 'You do not have permission to upload media for this training',
+            });
+          }
+        }
+      } else if (actor.role !== 'admin' && actor.role !== 'creator') {
         return reply.code(403).send({
           errorCode: 'FORBIDDEN',
-          message: 'Only administrators can upload instance assets',
+          message: 'Insufficient permissions',
         });
       }
 
