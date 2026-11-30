@@ -1,7 +1,7 @@
 // ==============================================================================
 // Serviço de Armazenamento e Treinamentos Offline (Offline Service)
-// Permite baixar dados, etapas e mídias (fotos/vídeos) do Supabase Storage
-// para execução sem conexão à internet.
+// Baixa dados, etapas e mídias (fotos/vídeos) no FileSystem (iOS/Android)
+// ou no IndexedDB via Blobs (Web/PWA) para execução sem internet.
 // ==============================================================================
 
 import { Platform } from 'react-native';
@@ -12,6 +12,12 @@ import { getApiAuthToken } from './apiClient';
 import { storageService } from './storage.service';
 import { trainingsService } from './trainings.service';
 import { stepsService } from './steps.service';
+import {
+  deleteWebOfflineTrainingMedia,
+  downloadAndStoreWebMedia,
+  isWebOfflineUri,
+  resolveWebOfflineUri,
+} from './webOfflineMedia';
 import i18n from '../i18n';
 import { translateApiError } from '../i18n/errorMapper';
 
@@ -19,7 +25,7 @@ const OFFLINE_INDEX_KEY = '@smartguide_offline_trainings_index';
 const OFFLINE_TRAINING_PREFIX = '@smartguide_offline_training_';
 
 export interface OfflineAttachmentMap {
-  [attachmentId: string]: string; // URL original -> URI local salvo no storage
+  [attachmentId: string]: string; // attachmentId -> URI local (file:// no nativo ou idb-media:// na web)
 }
 
 export interface OfflineTrainingData {
@@ -29,6 +35,46 @@ export interface OfflineTrainingData {
   totalSize: number; // bytes
   mediaMap: OfflineAttachmentMap; // attachmentId -> localUri
   coverLocalUri?: string;
+}
+
+async function hydrateWebMediaUrls(data: OfflineTrainingData): Promise<OfflineTrainingData> {
+  if (Platform.OS !== 'web') return data;
+
+  const resolvedCover = isWebOfflineUri(data.coverLocalUri)
+    ? await resolveWebOfflineUri(data.coverLocalUri)
+    : isWebOfflineUri(data.training.cover_url)
+      ? await resolveWebOfflineUri(data.training.cover_url)
+      : null;
+
+  const resolvedAttachmentMap: Record<string, string> = {};
+  const entries = Object.entries(data.mediaMap || {});
+  await Promise.all(
+    entries.map(async ([attId, storedUri]) => {
+      if (isWebOfflineUri(storedUri)) {
+        const blobUrl = await resolveWebOfflineUri(storedUri);
+        if (blobUrl) {
+          resolvedAttachmentMap[attId] = blobUrl;
+        }
+      }
+    }),
+  );
+
+  return {
+    ...data,
+    training: {
+      ...data.training,
+      cover_url: resolvedCover || data.training.cover_url,
+    },
+    steps: (data.steps || []).map((step) => ({
+      ...step,
+      attachments: (step.attachments || []).map((att) => ({
+        ...att,
+        file_url:
+          resolvedAttachmentMap[att.id] ||
+          (isWebOfflineUri(att.file_url) ? '' : att.file_url),
+      })),
+    })),
+  };
 }
 
 export const offlineService = {
@@ -42,12 +88,13 @@ export const offlineService = {
     }
   },
 
-  // Retorna os dados completos do treinamento baixado offline
+  // Retorna os dados completos do treinamento baixado offline (hidratando Blobs no browser)
   async getOfflineTraining(trainingId: string): Promise<OfflineTrainingData | null> {
     try {
       const json = await AsyncStorage.getItem(`${OFFLINE_TRAINING_PREFIX}${trainingId}`);
       if (!json) return null;
-      return JSON.parse(json) as OfflineTrainingData;
+      const parsed = JSON.parse(json) as OfflineTrainingData;
+      return await hydrateWebMediaUrls(parsed);
     } catch (err) {
       console.error('Erro ao ler treinamento offline:', err);
       return null;
@@ -97,7 +144,6 @@ export const offlineService = {
     try {
       onProgress?.(i18n.t('offline.downloadingTrainings'), 5);
 
-      // 1. Obtém dados do treinamento e das etapas (usa prefetch se disponível para poupar egress)
       let training = prefetchTraining;
       let steps = prefetchSteps;
 
@@ -122,19 +168,19 @@ export const offlineService = {
       let totalBytes = 0;
       let coverLocalUri: string | undefined = undefined;
 
-      const isNative = Platform.OS !== 'web' && !!FileSystem.documentDirectory;
+      const isWeb = Platform.OS === 'web';
+      const isNative = !isWeb && !!FileSystem.documentDirectory;
       const baseDir = isNative
         ? `${FileSystem.documentDirectory}offline_trainings/${trainingId}/`
         : null;
 
       if (isNative && baseDir) {
-        // Garante que o diretório específico do treinamento exista
         await FileSystem.makeDirectoryAsync(baseDir, { intermediates: true });
       }
 
       // 2. Baixa a capa do treinamento, se houver
       if (training.cover_url) {
-        onProgress?.('Baixando imagem de capa...', 20);
+        onProgress?.(i18n.t('offline.downloadingMedia', { current: 1, total: 1 }), 20);
         if (isNative && baseDir) {
           try {
             const ext = training.cover_url.split('.').pop()?.split('?')[0] || 'jpg';
@@ -152,6 +198,20 @@ export const offlineService = {
           } catch (e) {
             console.warn('Não foi possível baixar capa para offline:', e);
           }
+        } else if (isWeb) {
+          try {
+            const storedCover = await downloadAndStoreWebMedia(
+              `${trainingId}:cover`,
+              trainingId,
+              training.cover_url,
+            );
+            if (storedCover) {
+              coverLocalUri = storedCover.uri;
+              totalBytes += storedCover.size;
+            }
+          } catch (e) {
+            console.warn('Não foi possível baixar capa para offline na Web:', e);
+          }
         }
       }
 
@@ -167,7 +227,7 @@ export const offlineService = {
 
       const totalMedia = allAttachments.length;
 
-      // 4. Baixa cada arquivo de mídia para o storage do dispositivo
+      // 4. Baixa cada arquivo de mídia para o dispositivo (FileSystem no nativo ou IndexedDB na Web)
       for (let i = 0; i < totalMedia; i++) {
         const item = allAttachments[i];
         const att = item.att;
@@ -198,9 +258,21 @@ export const offlineService = {
           } catch (attErr) {
             console.warn(`Erro ao baixar anexo ${att.id}:`, attErr);
           }
-        } else if (att.file_url) {
-          // Na Web mantém cache local da URL
-          mediaMap[att.id] = att.file_url;
+        } else if (isWeb && att.file_url) {
+          try {
+            const storedMedia = await downloadAndStoreWebMedia(
+              `${trainingId}:${att.id}`,
+              trainingId,
+              att.file_url,
+            );
+            if (storedMedia) {
+              mediaMap[att.id] = storedMedia.uri;
+              totalBytes += storedMedia.size;
+            }
+          } catch (attErr) {
+            console.warn(`Erro ao baixar anexo ${att.id} para IndexedDB na Web:`, attErr);
+            mediaMap[att.id] = att.file_url;
+          }
         }
       }
 
@@ -218,7 +290,7 @@ export const offlineService = {
         })),
       }));
 
-      // 6. Salva os dados no AsyncStorage
+      // 6. Salva metadados no AsyncStorage
       const offlinePayload: OfflineTrainingData = {
         training: offlineTraining,
         steps: offlineSteps,
@@ -249,22 +321,21 @@ export const offlineService = {
     }
   },
 
-  // Remove um treinamento do armazenamento offline e limpa os arquivos locais
+  // Remove um treinamento do armazenamento offline e limpa arquivos locais / Blobs IndexedDB
   async removeOfflineTraining(trainingId: string): Promise<void> {
     try {
-      // 1. Se estiver no nativo, apaga os arquivos baixados no diretório
       if (Platform.OS !== 'web' && FileSystem.documentDirectory) {
         const baseDir = `${FileSystem.documentDirectory}offline_trainings/${trainingId}/`;
         const dirInfo = await FileSystem.getInfoAsync(baseDir);
         if (dirInfo.exists) {
           await FileSystem.deleteAsync(baseDir, { idempotent: true });
         }
+      } else if (Platform.OS === 'web') {
+        await deleteWebOfflineTrainingMedia(trainingId);
       }
 
-      // 2. Remove do AsyncStorage
       await AsyncStorage.removeItem(`${OFFLINE_TRAINING_PREFIX}${trainingId}`);
 
-      // 3. Atualiza índice
       const existingIndex = await AsyncStorage.getItem(OFFLINE_INDEX_KEY);
       if (existingIndex) {
         const ids: string[] = JSON.parse(existingIndex);

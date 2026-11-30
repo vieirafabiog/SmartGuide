@@ -51,7 +51,12 @@ export const storageService = {
 
   async resolveMediaUrl(pathOrUrl: string | null | undefined): Promise<string> {
     if (!pathOrUrl) return '';
-    if (/^https?:\/\//i.test(pathOrUrl) || pathOrUrl.startsWith('file://') || pathOrUrl.startsWith('data:')) {
+    if (
+      /^https?:\/\//i.test(pathOrUrl) ||
+      pathOrUrl.startsWith('file://') ||
+      pathOrUrl.startsWith('data:') ||
+      pathOrUrl.startsWith('blob:')
+    ) {
       return pathOrUrl;
     }
     const baseUrl = await getApiBaseUrl();
