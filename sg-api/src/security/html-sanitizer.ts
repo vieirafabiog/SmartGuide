@@ -22,6 +22,9 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   allowedSchemes: [],
   allowProtocolRelative: false,
   disallowedTagsMode: 'discard',
+  transformTags: {
+    div: 'p',
+  },
 };
 
 /**

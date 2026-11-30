@@ -30,6 +30,9 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // Sincroniza o valor inicial ou externo com o conteúdo sanitizado no editor WYSIWYG
   useEffect(() => {
     if (Platform.OS === 'web' && editorRef.current) {
+      const isFocused =
+        typeof document !== 'undefined' && document.activeElement === editorRef.current;
+      if (isFocused) return;
       const sanitized = sanitizeRichTextHtml(value || '');
       if (editorRef.current.innerHTML !== sanitized) {
         editorRef.current.innerHTML = sanitized;

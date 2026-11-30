@@ -362,5 +362,8 @@
   },
   "home": {
     "greeting": "Hello, {{name}} 👋"
+  },
+  "player": {
+    "noContent": "No description or content provided."
   }
 }

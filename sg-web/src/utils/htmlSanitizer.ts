@@ -37,7 +37,9 @@ export function sanitizeRichTextHtml(dirtyHtml: string): string {
   let cleaned = dirtyHtml
     .replace(COMMENT_REGEX, '')
     .replace(DANGEROUS_BLOCK_REGEX, '')
-    .replace(DANGEROUS_SELF_CLOSING_REGEX, '');
+    .replace(DANGEROUS_SELF_CLOSING_REGEX, '')
+    .replace(/<\s*div(?:\s[^>]*)?\s*>/gi, '<p>')
+    .replace(/<\s*\/\s*div\s*>/gi, '</p>');
 
   cleaned = cleaned.replace(
     TAG_REGEX,

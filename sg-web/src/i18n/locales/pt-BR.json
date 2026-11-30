@@ -362,5 +362,8 @@
   },
   "home": {
     "greeting": "Olá, {{name}} 👋"
+  },
+  "player": {
+    "noContent": "Sem descrição ou conteúdo informado."
   }
 }
