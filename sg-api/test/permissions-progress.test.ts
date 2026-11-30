@@ -17,6 +17,7 @@ import {
   type TrainingPermissionRecord,
 } from '../src/modules/permissions/permissions.routes.js';
 import {
+  buildUsersProgressReport,
   registerProgressRoutes,
   type ProgressRepository,
   type StepProgressRecord,
@@ -254,6 +255,47 @@ describe('Sharing Permissions, Session-Bound Progress & Scoped External API', ()
         progressRows.push(created);
         return created;
       },
+      async getUsersProgressReport(input) {
+        const tSteps = stepsData.filter((s) => s.trainingId === input.trainingId);
+        const tPerms = permRows.filter((p) => p.trainingId === input.trainingId);
+        const tProg = progressRows.filter((r) => r.trainingId === input.trainingId);
+        const permsMap = new Map(tPerms.map((p) => [p.userId, p.permission]));
+        const eligibleIds = input.isPublic
+          ? Array.from(usersMap.values())
+              .filter((u) => u.isActive)
+              .map((u) => u.id)
+          : Array.from(
+              new Set<string>([
+                input.createdBy,
+                ...tPerms.map((p) => p.userId),
+                ...tProg.map((r) => r.userId),
+              ]),
+            );
+        const eligibleUsers = eligibleIds
+          .map((uid) => usersMap.get(uid))
+          .filter((u): u is TestUser => Boolean(u));
+        return buildUsersProgressReport({
+          trainingId: input.trainingId,
+          stepIds: tSteps.map((s) => s.id),
+          eligibleUsers,
+          permissionsByUser: permsMap,
+          progressRows: tProg,
+          page: input.page,
+          pageSize: input.pageSize,
+          search: input.search,
+          status: input.status,
+          sortBy: input.sortBy,
+        });
+      },
+      async getUserProgressDetail(tId, targetUserId) {
+        const u = usersMap.get(targetUserId);
+        if (!u) return null;
+        const summary = await this.getProgressSummary(tId, targetUserId);
+        return {
+          user: { id: u.id, name: u.name, email: u.email, role: u.role },
+          summary,
+        };
+      },
     };
 
     const auth = createFakeAuth({
@@ -341,6 +383,62 @@ describe('Sharing Permissions, Session-Bound Progress & Scoped External API', ()
     });
     expect(revokeRes.statusCode).toBe(200);
     expect(revokeRes.json().deleted).toBe(true);
+
+    // Owner-only per-user progress report: editor/viewer blocked (403), creator allowed (200)
+    const editorReport = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/users`,
+      headers: { authorization: 'Bearer tok-editor' },
+    });
+    expect(editorReport.statusCode).toBe(403);
+
+    const viewerReport = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/users`,
+      headers: { authorization: 'Bearer tok-viewer' },
+    });
+    expect(viewerReport.statusCode).toBe(403);
+
+    const ownerReport = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/users?status=in_progress`,
+      headers: { authorization: 'Bearer tok-creator' },
+    });
+    expect(ownerReport.statusCode).toBe(200);
+    const reportBody = ownerReport.json();
+    expect(reportBody.summary.totalSteps).toBe(2);
+    expect(reportBody.summary.inProgressUsers).toBe(1);
+    expect(reportBody.users).toHaveLength(1);
+    expect(reportBody.users[0].userId).toBe(viewerUser.id);
+    expect(reportBody.users[0].percentage).toBe(50);
+
+    // Owner inspects individual user's step-by-step progress detail
+    const detailRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/users/${viewerUser.id}`,
+      headers: { authorization: 'Bearer tok-creator' },
+    });
+    expect(detailRes.statusCode).toBe(200);
+    expect(detailRes.json().user.email).toBe(viewerUser.email);
+    expect(detailRes.json().summary.completedSteps).toBe(1);
+
+    // Owner exports CSV report with BOM and headers; editor blocked
+    const forbiddenExport = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/export`,
+      headers: { authorization: 'Bearer tok-editor' },
+    });
+    expect(forbiddenExport.statusCode).toBe(403);
+
+    const csvExport = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trainings/${trainingId}/progress/export`,
+      headers: { authorization: 'Bearer tok-creator' },
+    });
+    expect(csvExport.statusCode).toBe(200);
+    expect(csvExport.headers['content-type']).toContain('text/csv');
+    expect(csvExport.body).toContain('Name,Email,Role,Status');
+    expect(csvExport.body).toContain(viewerUser.email);
 
     await app.close();
   });

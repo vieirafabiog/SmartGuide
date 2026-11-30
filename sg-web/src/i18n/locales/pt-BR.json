@@ -21,7 +21,9 @@
     "error": "Erro",
     "success": "Sucesso",
     "requiredField": "Campo obrigatório.",
-    "noResults": "Nenhum resultado encontrado."
+    "noResults": "Nenhum resultado encontrado.",
+    "previous": "Anterior",
+    "next": "Próxima"
   },
   "roles": {
     "admin": "Administrador",
@@ -167,7 +169,8 @@
       "attachmentsTitle": "Mídias da Etapa",
       "attachmentsSubtitle": "Toque na mídia para expandir em tela cheia",
       "autoUpdating": "Identificadas alterações no treinamento. Atualizando...",
-      "autoUpdated": "Treinamento atualizado com a versão mais recente!"
+      "autoUpdated": "Treinamento atualizado com a versão mais recente!",
+      "viewProgress": "Progresso"
     },
     "edit": {
       "backToPlayer": "Concluir e Ver Treinamento",
@@ -229,6 +232,36 @@
       "creatorProtected": "Não é possível remover o criador original do treinamento.",
       "removeConfirm": "Remover acesso de {{name}}?",
       "accessGranted": "Acesso concedido com sucesso para {{name}}!"
+    },
+    "progressReport": {
+      "backToTraining": "Voltar ao Treinamento",
+      "exportCsv": "Exportar CSV",
+      "title": "Progresso dos Usuários",
+      "loading": "Carregando relatório de progresso...",
+      "loadError": "Não foi possível carregar o relatório de progresso.",
+      "exportError": "Não foi possível exportar o relatório CSV.",
+      "kpiTotalUsers": "Total de Usuários",
+      "kpiCompleted": "Concluídos",
+      "kpiInProgress": "Em Andamento",
+      "kpiNotStarted": "Não Iniciados",
+      "kpiAverage": "Progresso Médio",
+      "searchPlaceholder": "Buscar usuário por nome ou e-mail...",
+      "filterAll": "Todos",
+      "statusCompleted": "Concluído",
+      "statusInProgress": "Em andamento",
+      "statusNotStarted": "Não iniciado",
+      "sortLabel": "Ordenar por",
+      "sortPercentage": "Progresso",
+      "sortRecent": "Atividade recente",
+      "sortName": "Nome",
+      "emptyTitle": "Nenhum usuário encontrado",
+      "emptyDesc": "Nenhum usuário corresponde aos filtros selecionados para este treinamento.",
+      "stepsRatio": "{{completed}} de {{total}} etapas",
+      "lastActivity": "Última atividade: {{date}}",
+      "noActivity": "Sem atividade registrada",
+      "detailSummary": "{{completed}} de {{total}} etapas concluídas ({{percent}}%)",
+      "completedOn": "Concluída em {{date}}",
+      "pendingStep": "Pendente"
     }
   },
   "admin": {

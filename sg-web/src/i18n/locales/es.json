@@ -21,7 +21,9 @@
     "error": "Error",
     "success": "Éxito",
     "requiredField": "Campo obligatorio.",
-    "noResults": "No se encontraron resultados."
+    "noResults": "No se encontraron resultados.",
+    "previous": "Anterior",
+    "next": "Siguiente"
   },
   "roles": {
     "admin": "Administrador",
@@ -167,7 +169,8 @@
       "attachmentsTitle": "Multimedia del Paso",
       "attachmentsSubtitle": "Toca el archivo para ampliar en pantalla completa",
       "autoUpdating": "Se detectaron cambios en el servidor. Actualizando...",
-      "autoUpdated": "¡Capacitación actualizada a la última versión!"
+      "autoUpdated": "¡Capacitación actualizada a la última versión!",
+      "viewProgress": "Progreso"
     },
     "edit": {
       "backToPlayer": "Finalizar y Ver Capacitación",
@@ -229,6 +232,36 @@
       "creatorProtected": "No se puede eliminar al creador original de la capacitación.",
       "removeConfirm": "¿Quitar el acceso de {{name}}?",
       "accessGranted": "¡Acceso concedido con éxito a {{name}}!"
+    },
+    "progressReport": {
+      "backToTraining": "Volver a la Capacitación",
+      "exportCsv": "Exportar CSV",
+      "title": "Progreso de Usuarios",
+      "loading": "Cargando informe de progreso...",
+      "loadError": "No se pudo cargar el informe de progreso.",
+      "exportError": "No se pudo exportar el informe CSV.",
+      "kpiTotalUsers": "Total de Usuarios",
+      "kpiCompleted": "Completados",
+      "kpiInProgress": "En Progreso",
+      "kpiNotStarted": "No Iniciados",
+      "kpiAverage": "Progreso Promedio",
+      "searchPlaceholder": "Buscar usuario por nombre o correo...",
+      "filterAll": "Todos",
+      "statusCompleted": "Completado",
+      "statusInProgress": "En progreso",
+      "statusNotStarted": "No iniciado",
+      "sortLabel": "Ordenar por",
+      "sortPercentage": "Progreso",
+      "sortRecent": "Actividad reciente",
+      "sortName": "Nombre",
+      "emptyTitle": "Ningún usuario encontrado",
+      "emptyDesc": "Ningún usuario coincide con los filtros seleccionados para esta capacitación.",
+      "stepsRatio": "{{completed}} de {{total}} pasos",
+      "lastActivity": "Última actividad: {{date}}",
+      "noActivity": "Sin actividad registrada",
+      "detailSummary": "{{completed}} de {{total}} pasos completados ({{percent}}%)",
+      "completedOn": "Completado el {{date}}",
+      "pendingStep": "Pendiente"
     }
   },
   "admin": {

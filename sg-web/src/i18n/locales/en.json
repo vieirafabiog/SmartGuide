@@ -21,7 +21,9 @@
     "error": "Error",
     "success": "Success",
     "requiredField": "Required field.",
-    "noResults": "No results found."
+    "noResults": "No results found.",
+    "previous": "Previous",
+    "next": "Next"
   },
   "roles": {
     "admin": "Administrator",
@@ -167,7 +169,8 @@
       "attachmentsTitle": "Step Media",
       "attachmentsSubtitle": "Tap media to expand full screen",
       "autoUpdating": "Server updates detected. Refreshing...",
-      "autoUpdated": "Training updated to the latest version!"
+      "autoUpdated": "Training updated to the latest version!",
+      "viewProgress": "Progress"
     },
     "edit": {
       "backToPlayer": "Done & View Training",
@@ -229,6 +232,36 @@
       "creatorProtected": "Cannot remove the original creator of the training.",
       "removeConfirm": "Remove access for {{name}}?",
       "accessGranted": "Access granted to {{name}}!"
+    },
+    "progressReport": {
+      "backToTraining": "Back to Training",
+      "exportCsv": "Export CSV",
+      "title": "User Progress",
+      "loading": "Loading progress report...",
+      "loadError": "Failed to load the progress report.",
+      "exportError": "Failed to export the CSV report.",
+      "kpiTotalUsers": "Total Users",
+      "kpiCompleted": "Completed",
+      "kpiInProgress": "In Progress",
+      "kpiNotStarted": "Not Started",
+      "kpiAverage": "Average Progress",
+      "searchPlaceholder": "Search user by name or email...",
+      "filterAll": "All",
+      "statusCompleted": "Completed",
+      "statusInProgress": "In progress",
+      "statusNotStarted": "Not started",
+      "sortLabel": "Sort by",
+      "sortPercentage": "Progress",
+      "sortRecent": "Recent activity",
+      "sortName": "Name",
+      "emptyTitle": "No users found",
+      "emptyDesc": "No users match the selected filters for this training.",
+      "stepsRatio": "{{completed}} of {{total}} steps",
+      "lastActivity": "Last activity: {{date}}",
+      "noActivity": "No activity recorded",
+      "detailSummary": "{{completed}} of {{total}} steps completed ({{percent}}%)",
+      "completedOn": "Completed on {{date}}",
+      "pendingStep": "Pending"
     }
   },
   "admin": {

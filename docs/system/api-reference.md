@@ -65,6 +65,9 @@ Common `errorCode` values mapped by `sg-web` (`src/i18n/errorMapper.ts`): `UNAUT
 | `DELETE` | `/api/v1/attachments/:attachmentId` | `owner` / `editor` / `admin` | Remove attachment record and stored object. |
 | `GET` | `/api/v1/trainings/:id/progress` | Session | Get current user's completion summary for a training. |
 | `PUT` | `/api/v1/trainings/:id/steps/:stepId/progress` | Session | Mark a step completed or incomplete for the current user. |
+| `GET` | `/api/v1/trainings/:id/progress/users` | `owner` / `admin` | Paginated per-user progress report with search, status filter, sort, and KPI summary. |
+| `GET` | `/api/v1/trainings/:id/progress/users/:userId` | `owner` / `admin` | Step-by-step completion detail for a specific user in a training. |
+| `GET` | `/api/v1/trainings/:id/progress/export` | `owner` / `admin` | Export per-user training progress report as UTF-8 CSV. |
 
 ---
 
@@ -119,3 +122,4 @@ Authenticated with `x-api-key` or `Authorization: Bearer <api-key>`.
 | `POST` | `/api/v1/ext/users` | `users:write` | Provision a new user externally. |
 | `PATCH` | `/api/v1/ext/users/:id` | `users:write` | Update user profile, role, or active status. |
 | `GET` | `/api/v1/ext/trainings` | `trainings:read` | List published trainings and metadata. |
+

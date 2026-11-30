@@ -449,6 +449,16 @@ export default function TrainingPlayerScreen() {
             {isCreatorOrAdmin && (
               <TouchableOpacity
                 style={styles.editBtn}
+                onPress={() => router.push(`/training/${training.id}/progress` as any)}
+              >
+                <Ionicons name="stats-chart-outline" size={16} color={colors.text} />
+                <Text style={styles.editBtnText}>{t('training.player.viewProgress')}</Text>
+              </TouchableOpacity>
+            )}
+
+            {isCreatorOrAdmin && (
+              <TouchableOpacity
+                style={styles.editBtn}
                 onPress={() => router.push(`/training/${training.id}/share` as any)}
               >
                 <Ionicons name="share-social-outline" size={16} color={colors.text} />

@@ -1,18 +1,23 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
-import { canViewTraining } from '../../auth/permissions.js';
+import { canManageTrainingOwnership, canViewTraining } from '../../auth/permissions.js';
 import type { Database } from '../../db/index.js';
 import {
   trainingPermissions,
   trainingProgress,
   trainings,
   trainingSteps,
+  user,
   type PermissionLevel,
   type TrainingStatus,
+  type UserRole,
 } from '../../db/schema/index.js';
+
+export type UserProgressStatus = 'not_started' | 'in_progress' | 'completed';
+export type UserProgressSortBy = 'percentage' | 'lastActivity' | 'name';
 
 export interface StepProgressItem {
   stepId: string;
@@ -50,6 +55,62 @@ export interface ProgressTrainingContext {
   permissionLevel: PermissionLevel | null;
 }
 
+export interface TrainingUserProgressItem {
+  userId: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  permissionLevel: PermissionLevel | null;
+  completedSteps: number;
+  totalSteps: number;
+  percentage: number;
+  status: UserProgressStatus;
+  lastActivityAt: Date | null;
+  completedAt: Date | null;
+}
+
+export interface TrainingUsersProgressSummary {
+  totalSteps: number;
+  totalUsers: number;
+  completedUsers: number;
+  inProgressUsers: number;
+  notStartedUsers: number;
+  averagePercentage: number;
+}
+
+export interface TrainingUsersProgressReport {
+  trainingId: string;
+  summary: TrainingUsersProgressSummary;
+  users: TrainingUserProgressItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface TrainingUserProgressDetail {
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+  };
+  summary: TrainingProgressSummary;
+}
+
+export interface UsersProgressReportInput {
+  trainingId: string;
+  isPublic: boolean;
+  createdBy: string;
+  page: number;
+  pageSize: number;
+  search?: string;
+  status?: UserProgressStatus | 'all';
+  sortBy?: UserProgressSortBy;
+}
+
 export interface ProgressRepository {
   getTrainingContext(
     trainingId: string,
@@ -66,6 +127,13 @@ export interface ProgressRepository {
     stepId: string;
     completed: boolean;
   }): Promise<StepProgressRecord>;
+  getUsersProgressReport(
+    input: UsersProgressReportInput,
+  ): Promise<TrainingUsersProgressReport>;
+  getUserProgressDetail(
+    trainingId: string,
+    targetUserId: string,
+  ): Promise<TrainingUserProgressDetail | null>;
 }
 
 const trainingIdParamSchema = z.object({
@@ -77,12 +145,195 @@ const stepProgressParamSchema = z.object({
   stepId: z.string().uuid(),
 });
 
+const userProgressDetailParamSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().min(1).max(128),
+});
+
 const updateStepProgressBodySchema = z.object({
   completed: z.boolean(),
 });
 
+const listUsersProgressQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(200).optional(),
+  status: z.enum(['all', 'not_started', 'in_progress', 'completed']).default('all'),
+  sortBy: z.enum(['percentage', 'lastActivity', 'name']).default('percentage'),
+});
+
 /**
- * Creates a Drizzle-backed ProgressRepository for session-bound user progress.
+ * Escapes a single CSV field and neutralizes formula prefixes (`=`, `+`, `-`, `@`).
+ */
+function escapeCsvCell(raw: string | number | null | undefined): string {
+  const str = raw === null || raw === undefined ? '' : String(raw);
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+/**
+ * Shared aggregation helper to compute per-user training progress, summary KPIs,
+ * filtering, sorting, and pagination.
+ */
+export function buildUsersProgressReport(params: {
+  trainingId: string;
+  stepIds: readonly string[];
+  eligibleUsers: readonly { id: string; name: string; email: string; role: UserRole }[];
+  permissionsByUser: ReadonlyMap<string, PermissionLevel>;
+  progressRows: readonly {
+    userId: string;
+    stepId: string;
+    completed: boolean;
+    completedAt: Date | null;
+    updatedAt: Date;
+  }[];
+  page: number;
+  pageSize: number;
+  search?: string;
+  status?: UserProgressStatus | 'all';
+  sortBy?: UserProgressSortBy;
+}): TrainingUsersProgressReport {
+  const validStepIds = new Set(params.stepIds);
+  const totalSteps = validStepIds.size;
+
+  const progressByUser = new Map<
+    string,
+    {
+      completedStepIds: Set<string>;
+      lastActivityAt: Date | null;
+      latestCompletedAt: Date | null;
+    }
+  >();
+
+  for (const row of params.progressRows) {
+    if (!validStepIds.has(row.stepId)) continue;
+    let bucket = progressByUser.get(row.userId);
+    if (!bucket) {
+      bucket = {
+        completedStepIds: new Set<string>(),
+        lastActivityAt: null,
+        latestCompletedAt: null,
+      };
+      progressByUser.set(row.userId, bucket);
+    }
+
+    if (!bucket.lastActivityAt || row.updatedAt.getTime() > bucket.lastActivityAt.getTime()) {
+      bucket.lastActivityAt = row.updatedAt;
+    }
+
+    if (row.completed) {
+      bucket.completedStepIds.add(row.stepId);
+      if (
+        row.completedAt &&
+        (!bucket.latestCompletedAt ||
+          row.completedAt.getTime() > bucket.latestCompletedAt.getTime())
+      ) {
+        bucket.latestCompletedAt = row.completedAt;
+      }
+    }
+  }
+
+  const allItems: TrainingUserProgressItem[] = params.eligibleUsers.map((u) => {
+    const entry = progressByUser.get(u.id);
+    const completedSteps = entry?.completedStepIds.size ?? 0;
+    const percentage =
+      totalSteps === 0 ? 0 : Math.min(100, Math.round((completedSteps / totalSteps) * 100));
+
+    let status: UserProgressStatus = 'not_started';
+    if (totalSteps > 0 && completedSteps >= totalSteps) {
+      status = 'completed';
+    } else if (completedSteps > 0) {
+      status = 'in_progress';
+    }
+
+    return {
+      userId: u.id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      permissionLevel: params.permissionsByUser.get(u.id) ?? null,
+      completedSteps,
+      totalSteps,
+      percentage,
+      status,
+      lastActivityAt: entry?.lastActivityAt ?? null,
+      completedAt: status === 'completed' ? (entry?.latestCompletedAt ?? null) : null,
+    };
+  });
+
+  const totalUsers = allItems.length;
+  const completedUsers = allItems.filter((item) => item.status === 'completed').length;
+  const inProgressUsers = allItems.filter((item) => item.status === 'in_progress').length;
+  const notStartedUsers = allItems.filter((item) => item.status === 'not_started').length;
+  const averagePercentage =
+    totalUsers === 0
+      ? 0
+      : Math.round(allItems.reduce((acc, item) => acc + item.percentage, 0) / totalUsers);
+
+  const searchLower = params.search?.trim().toLowerCase() ?? '';
+  const statusFilter = params.status ?? 'all';
+  const sortBy = params.sortBy ?? 'percentage';
+
+  const filtered = allItems.filter((item) => {
+    if (statusFilter !== 'all' && item.status !== statusFilter) {
+      return false;
+    }
+    if (searchLower) {
+      const matchesName = item.name.toLowerCase().includes(searchLower);
+      const matchesEmail = item.email.toLowerCase().includes(searchLower);
+      if (!matchesName && !matchesEmail) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (sortBy === 'name') {
+      return a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'lastActivity') {
+      const aTime = a.lastActivityAt?.getTime() ?? -1;
+      const bTime = b.lastActivityAt?.getTime() ?? -1;
+      if (bTime !== aTime) return bTime - aTime;
+      return a.name.localeCompare(b.name);
+    }
+    if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+    const aTime = a.lastActivityAt?.getTime() ?? -1;
+    const bTime = b.lastActivityAt?.getTime() ?? -1;
+    if (bTime !== aTime) return bTime - aTime;
+    return a.name.localeCompare(b.name);
+  });
+
+  const total = filtered.length;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / params.pageSize);
+  const startIndex = (params.page - 1) * params.pageSize;
+  const pagedUsers = filtered.slice(startIndex, startIndex + params.pageSize);
+
+  return {
+    trainingId: params.trainingId,
+    summary: {
+      totalSteps,
+      totalUsers,
+      completedUsers,
+      inProgressUsers,
+      notStartedUsers,
+      averagePercentage,
+    },
+    users: pagedUsers,
+    pagination: {
+      page: params.page,
+      pageSize: params.pageSize,
+      total,
+      totalPages,
+    },
+  };
+}
+
+/**
+ * Creates a Drizzle-backed ProgressRepository for session-bound user progress
+ * and owner-level cohort progress reporting.
  */
 export function createDrizzleProgressRepository(db: Database): ProgressRepository {
   async function getProgressSummary(
@@ -226,6 +477,125 @@ export function createDrizzleProgressRepository(db: Database): ProgressRepositor
       }
       return record;
     },
+
+    async getUsersProgressReport(input) {
+      const [stepRows, permRows, progressRows] = await Promise.all([
+        db
+          .select({ id: trainingSteps.id })
+          .from(trainingSteps)
+          .where(eq(trainingSteps.trainingId, input.trainingId)),
+        db
+          .select({
+            userId: trainingPermissions.userId,
+            permission: trainingPermissions.permission,
+          })
+          .from(trainingPermissions)
+          .where(eq(trainingPermissions.trainingId, input.trainingId)),
+        db
+          .select({
+            userId: trainingProgress.userId,
+            stepId: trainingProgress.stepId,
+            completed: trainingProgress.completed,
+            completedAt: trainingProgress.completedAt,
+            updatedAt: trainingProgress.updatedAt,
+          })
+          .from(trainingProgress)
+          .where(eq(trainingProgress.trainingId, input.trainingId)),
+      ]);
+
+      const permissionsByUser = new Map<string, PermissionLevel>(
+        permRows.map((p) => [p.userId, p.permission]),
+      );
+
+      let eligibleUsers: { id: string; name: string; email: string; role: UserRole }[];
+      if (input.isPublic) {
+        const activeUsers = await db
+          .select({
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          })
+          .from(user)
+          .where(eq(user.isActive, true));
+
+        const seenIds = new Set(activeUsers.map((u) => u.id));
+        const extraProgressIds = Array.from(
+          new Set(progressRows.map((r) => r.userId).filter((uid) => !seenIds.has(uid))),
+        );
+
+        if (extraProgressIds.length > 0) {
+          const extraUsers = await db
+            .select({
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: user.role,
+            })
+            .from(user)
+            .where(inArray(user.id, extraProgressIds));
+          eligibleUsers = [...activeUsers, ...extraUsers];
+        } else {
+          eligibleUsers = activeUsers;
+        }
+      } else {
+        const allowedIds = Array.from(
+          new Set<string>([
+            input.createdBy,
+            ...permRows.map((p) => p.userId),
+            ...progressRows.map((r) => r.userId),
+          ]),
+        );
+
+        eligibleUsers =
+          allowedIds.length === 0
+            ? []
+            : await db
+                .select({
+                  id: user.id,
+                  name: user.name,
+                  email: user.email,
+                  role: user.role,
+                })
+                .from(user)
+                .where(inArray(user.id, allowedIds));
+      }
+
+      return buildUsersProgressReport({
+        trainingId: input.trainingId,
+        stepIds: stepRows.map((s) => s.id),
+        eligibleUsers,
+        permissionsByUser,
+        progressRows,
+        page: input.page,
+        pageSize: input.pageSize,
+        search: input.search,
+        status: input.status,
+        sortBy: input.sortBy,
+      });
+    },
+
+    async getUserProgressDetail(trainingId, targetUserId) {
+      const userRows = await db
+        .select({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        })
+        .from(user)
+        .where(eq(user.id, targetUserId))
+        .limit(1);
+
+      const targetUser = userRows[0];
+      if (!targetUser) return null;
+
+      const summary = await getProgressSummary(trainingId, targetUserId);
+      return {
+        user: targetUser,
+        summary,
+      };
+    },
   };
 }
 
@@ -234,8 +604,7 @@ export interface ProgressRoutesOptions {
 }
 
 /**
- * Registers session-bound training progress routes (`userId` derived strictly
- * from the authenticated session, never from request body or query params).
+ * Registers session-bound training progress routes and owner-only per-user progress reports.
  */
 export function registerProgressRoutes(
   app: FastifyInstance,
@@ -275,6 +644,194 @@ export function registerProgressRoutes(
 
       const summary = await repo.getProgressSummary(params.data.id, actor.id);
       return reply.code(200).send({ summary });
+    },
+  );
+
+  app.get(
+    '/api/v1/trainings/:id/progress/users',
+    { preHandler: [guards.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const params = trainingIdParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_ID',
+          message: 'Training id must be a valid UUID',
+        });
+      }
+
+      const query = listUsersProgressQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_REQUEST',
+          message: query.error.issues.map((i) => i.message).join('; '),
+        });
+      }
+
+      const actor = request.currentUser!;
+      const training = await repo.getTrainingContext(params.data.id, actor.id);
+      if (!training) {
+        return reply.code(404).send({
+          errorCode: 'TRAINING_NOT_FOUND',
+          message: 'Training not found',
+        });
+      }
+
+      if (
+        !canManageTrainingOwnership(
+          actor.role,
+          actor.id,
+          training,
+          training.permissionLevel,
+        )
+      ) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Only training owners or administrators can inspect user progress reports',
+        });
+      }
+
+      const report = await repo.getUsersProgressReport({
+        trainingId: training.id,
+        isPublic: training.isPublic,
+        createdBy: training.createdBy,
+        page: query.data.page,
+        pageSize: query.data.pageSize,
+        search: query.data.search,
+        status: query.data.status,
+        sortBy: query.data.sortBy,
+      });
+
+      return reply.code(200).send(report);
+    },
+  );
+
+  app.get(
+    '/api/v1/trainings/:id/progress/users/:userId',
+    { preHandler: [guards.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const params = userProgressDetailParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_ID',
+          message: 'Invalid training or user id',
+        });
+      }
+
+      const actor = request.currentUser!;
+      const training = await repo.getTrainingContext(params.data.id, actor.id);
+      if (!training) {
+        return reply.code(404).send({
+          errorCode: 'TRAINING_NOT_FOUND',
+          message: 'Training not found',
+        });
+      }
+
+      if (
+        !canManageTrainingOwnership(
+          actor.role,
+          actor.id,
+          training,
+          training.permissionLevel,
+        )
+      ) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Only training owners or administrators can inspect user progress details',
+        });
+      }
+
+      const detail = await repo.getUserProgressDetail(params.data.id, params.data.userId);
+      if (!detail) {
+        return reply.code(404).send({
+          errorCode: 'USER_NOT_FOUND',
+          message: 'User not found',
+        });
+      }
+
+      return reply.code(200).send(detail);
+    },
+  );
+
+  app.get(
+    '/api/v1/trainings/:id/progress/export',
+    { preHandler: [guards.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const params = trainingIdParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_ID',
+          message: 'Training id must be a valid UUID',
+        });
+      }
+
+      const actor = request.currentUser!;
+      const training = await repo.getTrainingContext(params.data.id, actor.id);
+      if (!training) {
+        return reply.code(404).send({
+          errorCode: 'TRAINING_NOT_FOUND',
+          message: 'Training not found',
+        });
+      }
+
+      if (
+        !canManageTrainingOwnership(
+          actor.role,
+          actor.id,
+          training,
+          training.permissionLevel,
+        )
+      ) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Only training owners or administrators can export progress reports',
+        });
+      }
+
+      const report = await repo.getUsersProgressReport({
+        trainingId: training.id,
+        isPublic: training.isPublic,
+        createdBy: training.createdBy,
+        page: 1,
+        pageSize: 10_000,
+        status: 'all',
+        sortBy: 'name',
+      });
+
+      const header = [
+        'Name',
+        'Email',
+        'Role',
+        'Status',
+        'Completed Steps',
+        'Total Steps',
+        'Percentage',
+        'Last Activity',
+        'Completed At',
+      ].join(',');
+
+      const lines = report.users.map((row) =>
+        [
+          escapeCsvCell(row.name),
+          escapeCsvCell(row.email),
+          escapeCsvCell(row.role),
+          escapeCsvCell(row.status),
+          escapeCsvCell(row.completedSteps),
+          escapeCsvCell(row.totalSteps),
+          escapeCsvCell(`${row.percentage}%`),
+          escapeCsvCell(row.lastActivityAt ? row.lastActivityAt.toISOString() : ''),
+          escapeCsvCell(row.completedAt ? row.completedAt.toISOString() : ''),
+        ].join(','),
+      );
+
+      const csv = `\uFEFF${[header, ...lines].join('\r\n')}\r\n`;
+
+      reply.header('Content-Type', 'text/csv; charset=utf-8');
+      reply.header(
+        'Content-Disposition',
+        `attachment; filename="training-progress-${training.id}.csv"`,
+      );
+      reply.header('X-Content-Type-Options', 'nosniff');
+      return reply.code(200).send(csv);
     },
   );
 
@@ -337,4 +894,3 @@ export function registerProgressRoutes(
     },
   );
 }
-

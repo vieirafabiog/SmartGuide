@@ -7,6 +7,7 @@ La especificación OpenAPI 3.0 completa está disponible en `/docs` (Swagger UI 
 - **Salud e Instancia:** `GET /health`, `GET /api/v1/instance/info`, `PATCH /api/v1/instance/settings` (`admin`).
 - **Autenticación:** `ALL /api/auth/*` y `/api/v1/auth/mobile/{start,finish,exchange}`.
 - **Capacitaciones y Pasos:** `GET/POST/PATCH/DELETE /api/v1/trainings`, `PUT /api/v1/trainings/:id/steps/reorder`, `PUT /api/v1/steps/:stepId/attachments/reorder`.
+- **Progreso e Informes:** `GET /api/v1/trainings/:id/progress`, `PUT /api/v1/trainings/:id/steps/:stepId/progress`, `GET /api/v1/trainings/:id/progress/users` (`owner`/`admin`), `GET /api/v1/trainings/:id/progress/users/:userId` (`owner`/`admin`), `GET /api/v1/trainings/:id/progress/export` (`owner`/`admin`, CSV UTF-8).
 - **Multimedia:** `POST /api/v1/media/upload` (`admin`/`creator`), `GET /api/v1/media/:bucket/*` (`206 Partial Content`).
 - **Administración:** `/api/v1/users`, `/api/v1/admin/stats`, `/api/v1/api-keys`.
 
@@ -20,3 +21,4 @@ curl -sS https://tu-instancia.com/api/v1/ext/trainings \
 ```
 
 Las claves enviadas por query string (`?api_key=`) devuelven `401 Unauthorized`.
+
