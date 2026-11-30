@@ -67,9 +67,10 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
         connectSrc: ["'self'"],
         fontSrc: ["'self'", 'data:'],
         objectSrc: ["'none'"],
-        frameAncestors: ["'none'"],
+        frameAncestors: ["'self'", ...env.CORS_ORIGINS],
       },
     },
+    frameguard: { action: 'sameorigin' },
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   });
 

@@ -62,7 +62,9 @@ describe('Fastify Server Assembly, Security Middleware, Health & Self-Hosted Swa
     expect(okRes.json().status).toBe('ok');
     expect(okRes.json().checks).toEqual({ postgres: 'up', storage: 'up' });
     expect(okRes.headers['x-content-type-options']).toBe('nosniff');
-    expect(okRes.headers['content-security-policy']).toBeDefined();
+    expect(okRes.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(okRes.headers['content-security-policy']).toContain("frame-ancestors 'self'");
+    expect(okRes.headers['content-security-policy']).not.toContain("frame-ancestors 'none'");
 
     // Degraded -> 503
     dbHealthy = false;
