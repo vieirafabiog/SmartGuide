@@ -15,7 +15,13 @@ import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Training, TrainingStep } from '../types/database';
 import { sanitizeRichTextHtml } from '../utils/htmlSanitizer';
+import {
+  findReferencedInlineMediaIds,
+  INLINE_MEDIA_TOKEN_REGEX,
+  resolveInlineMediaToken,
+} from '../utils/inlineMedia';
 import { getSavedInstanceInfo } from './serverConfig.service';
+import { storageService } from './storage.service';
 import i18n from '../i18n';
 import { formatLocalizedDate } from '../i18n/errorMapper';
 
@@ -52,19 +58,20 @@ function formatDateTime(dateStr?: string): string {
   return formatLocalizedDate(dateStr);
 }
 
-// Converte URLs locais (file://) para Base64 no mobile para renderização garantida no PDF
+// Converte URLs relativas e locais (file://) para src imprimível no PDF
 async function toPrintableSrc(uri: string): Promise<string> {
   if (!uri) return '';
-  if (Platform.OS === 'web' || !uri.startsWith('file://')) return uri;
+  const resolved = await storageService.resolveMediaUrl(uri);
+  if (Platform.OS === 'web' || !resolved.startsWith('file://')) return resolved;
   try {
-    const base64 = await FileSystem.readAsStringAsync(uri, {
+    const base64 = await FileSystem.readAsStringAsync(resolved, {
       encoding: FileSystem.EncodingType.Base64,
     });
-    const ext = uri.split('.').pop()?.toLowerCase();
+    const ext = resolved.split('.').pop()?.toLowerCase();
     const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
     return `data:${mime};base64,${base64}`;
   } catch {
-    return uri;
+    return resolved;
   }
 }
 
@@ -501,6 +508,108 @@ const PDF_STYLES = `
   .step-content ul, .step-content ol {
     margin: 4px 0 8px 18px;
   }
+  .step-content blockquote {
+    border-left: 3px solid #d97706;
+    background: #fffbeb;
+    margin: 8px 0;
+    padding: 8px 12px;
+    border-radius: 0 4px 4px 0;
+    font-style: italic;
+  }
+  .step-content pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-size: 9pt;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .step-content code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #f1f5f9;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 9.5pt;
+  }
+  .step-content pre code {
+    background: transparent;
+    padding: 0;
+  }
+  .step-content table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 9.5pt;
+  }
+  .step-content th, .step-content td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+  }
+  .step-content th {
+    background: #f1f5f9;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .step-content a {
+    color: #b45309;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+  .inline-media-card {
+    margin: 10px 0;
+    padding: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    text-align: center;
+    page-break-inside: avoid;
+  }
+  .inline-media-img {
+    max-width: 100%;
+    max-height: 260px;
+    object-fit: contain;
+    border-radius: 4px;
+    display: block;
+    margin: 0 auto;
+  }
+  .inline-media-caption {
+    font-size: 8.5pt;
+    color: #64748b;
+    margin-top: 4px;
+  }
+  .inline-video-note {
+    display: inline-block;
+    margin: 6px 0;
+    padding: 6px 10px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    color: #1e40af;
+    font-size: 9pt;
+    font-weight: 600;
+  }
+  .step-docs-box {
+    margin-top: 12px;
+    padding: 8px 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+  }
+  .step-docs-title {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .step-doc-item {
+    font-size: 9pt;
+    color: #0f172a;
+    margin: 2px 0;
+  }
   /* Grid de fotos das etapas (2 colunas para manter fotos grandes e legíveis) */
   .step-photos-grid {
     display: flex;
@@ -680,11 +789,43 @@ function buildCoverHtml(content: PdfContent): string {
 
 interface StepPageChunk {
   step: TrainingStep;
+  renderedContentHtml: string;
   stepIndex: number;
   totalSteps: number;
   startPage: number;
   pageCount: number;
   photoChunks: string[][];
+  documentNames: string[];
+}
+
+async function renderStepContentWithInlineMedia(step: TrainingStep): Promise<string> {
+  const safeHtml = sanitizeRichTextHtml(step.content || '');
+  if (!safeHtml) return '';
+
+  const attachments = step.attachments || [];
+  const regex = new RegExp(INLINE_MEDIA_TOKEN_REGEX.source, 'gi');
+  const matches: { full: string; kind: string; index: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(safeHtml)) !== null) {
+    matches.push({ full: m[0], kind: m[1] || 'image', index: Number(m[2]) });
+  }
+  if (matches.length === 0) return safeHtml;
+
+  let output = safeHtml;
+  for (const item of matches) {
+    const att = resolveInlineMediaToken(item.kind, item.index, attachments);
+    let replacement = '';
+    if (att?.file_type === 'image' && att.file_url) {
+      const src = await toPrintableSrc(att.file_url);
+      if (src) {
+        replacement = `<div class="inline-media-card"><img class="inline-media-img" src="${src}" alt="${escapeHtml(att.file_name)}" /><div class="inline-media-caption">${escapeHtml(att.file_name)}</div></div>`;
+      }
+    } else if (att?.file_type === 'video') {
+      replacement = `<div class="inline-video-note">🎬 ${escapeHtml(att.file_name)}</div>`;
+    }
+    output = output.replace(item.full, replacement);
+  }
+  return output;
 }
 
 // Renderiza a Página de Sumário / Índice (Página 2)
@@ -732,12 +873,14 @@ function buildStepPagesHtml(
   content: PdfContent,
   totalPages: number
 ): string {
-  const { step, stepIndex, totalSteps, startPage, photoChunks } = chunkItem;
+  const { step, renderedContentHtml, stepIndex, totalSteps, startPage, photoChunks, documentNames } =
+    chunkItem;
 
   return photoChunks
     .map((chunk, chunkIdx) => {
       const pageNum = startPage + chunkIdx;
       const isContinuation = chunkIdx > 0;
+      const isLastChunk = chunkIdx === photoChunks.length - 1;
 
       let photosHtml = '';
       if (chunk.length === 1 && !isContinuation) {
@@ -764,6 +907,18 @@ function buildStepPagesHtml(
         `;
       }
 
+      const docsHtml =
+        isLastChunk && documentNames.length > 0
+          ? `
+          <div class="step-docs-box">
+            <div class="step-docs-title">${escapeHtml(i18n.t('training.player.documentsTitle'))}</div>
+            ${documentNames
+              .map((name) => `<div class="step-doc-item">📎 ${escapeHtml(name)}</div>`)
+              .join('')}
+          </div>
+        `
+          : '';
+
       return `
         <section class="page-break sheet-page">
           ${renderMiniHeader(content)}
@@ -773,8 +928,9 @@ function buildStepPagesHtml(
               <div class="step-tag">${escapeHtml(i18n.t('training.player.stepCounter', { current: stepIndex + 1, total: totalSteps }))}</div>
               <h2 class="step-title">${escapeHtml(step.title)}</h2>
             </div>
-            ${!isContinuation && sanitizeRichTextHtml(step.content) ? `<div class="step-content">${sanitizeRichTextHtml(step.content)}</div>` : ''}
+            ${!isContinuation && renderedContentHtml ? `<div class="step-content">${renderedContentHtml}</div>` : ''}
             ${photosHtml}
+            ${docsHtml}
           </div>
 
           ${renderPageFooter(pageNum, totalPages)}
@@ -796,11 +952,24 @@ async function buildHtml(content: PdfContent): Promise<string> {
 
   for (let i = 0; i < orderedSteps.length; i++) {
     const step = orderedSteps[i];
-    const photos = (step.attachments || [])
-      .filter((att) => att.file_type === 'image' && att.file_url)
+    const attachments = step.attachments || [];
+    const referencedIds = findReferencedInlineMediaIds(step.content, attachments);
+    const renderedContentHtml = await renderStepContentWithInlineMedia(step);
+
+    // Somente fotos NÃO embutidas no meio do texto vão para a grade inferior da etapa
+    const galleryPhotos = attachments
+      .filter(
+        (att) =>
+          att.file_type === 'image' && att.file_url && !referencedIds.has(att.id),
+      )
       .sort((a, b) => (a.att_order ?? 0) - (b.att_order ?? 0));
 
-    const photoSrcs = await Promise.all(photos.map((p) => toPrintableSrc(p.file_url)));
+    const documentNames = attachments
+      .filter((att) => att.file_type === 'document')
+      .sort((a, b) => (a.att_order ?? 0) - (b.att_order ?? 0))
+      .map((att) => att.file_name);
+
+    const photoSrcs = await Promise.all(galleryPhotos.map((p) => toPrintableSrc(p.file_url)));
     const validPhotos = photoSrcs.filter(Boolean);
 
     const chunks: string[][] = [];
@@ -809,7 +978,6 @@ async function buildHtml(content: PdfContent): Promise<string> {
     } else if (validPhotos.length <= 4) {
       chunks.push(validPhotos);
     } else {
-      // Máximo 4 fotos por folha para manter as fotos grandes, legíveis e com cabeçalho/rodapé corretos
       for (let p = 0; p < validPhotos.length; p += 4) {
         chunks.push(validPhotos.slice(p, p + 4));
       }
@@ -818,11 +986,13 @@ async function buildHtml(content: PdfContent): Promise<string> {
     const pageCount = chunks.length;
     stepChunks.push({
       step,
+      renderedContentHtml,
       stepIndex: i,
       totalSteps: orderedSteps.length,
       startPage: currentPage,
       pageCount,
       photoChunks: chunks,
+      documentNames,
     });
     currentPage += pageCount;
   }

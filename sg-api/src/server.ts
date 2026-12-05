@@ -14,11 +14,13 @@ import { checkDatabaseHealth, type Database } from './db/index.js';
 import { registerApiKeyRoutes } from './modules/api-keys/api-keys.routes.js';
 import { registerAttachmentRoutes } from './modules/attachments/attachments.routes.js';
 import { registerCategoryRoutes } from './modules/categories/categories.routes.js';
+import { registerCommentRoutes } from './modules/comments/comments.routes.js';
 import { registerInstanceRoutes } from './modules/instance/instance.routes.js';
 import { registerExternalApiRoutes } from './modules/integrations/external-api.routes.js';
 import { registerMediaRoutes } from './modules/media/media.routes.js';
 import { registerPermissionRoutes } from './modules/permissions/permissions.routes.js';
 import { registerProgressRoutes } from './modules/progress/progress.routes.js';
+import { registerReviewRoutes } from './modules/reviews/reviews.routes.js';
 import { registerStepsRoutes } from './modules/steps/steps.routes.js';
 import { registerTrainingRoutes } from './modules/trainings/trainings.routes.js';
 import { registerUsersRoutes } from './modules/users/users.routes.js';
@@ -209,6 +211,8 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   registerAttachmentRoutes(app, { db, auth, storage });
   registerPermissionRoutes(app, { db, auth });
   registerProgressRoutes(app, { db, auth });
+  registerCommentRoutes(app, { db, auth });
+  registerReviewRoutes(app, { db, auth });
   registerExternalApiRoutes(app, { db });
 
   return app;

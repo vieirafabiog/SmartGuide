@@ -213,6 +213,7 @@ export function registerMediaRoutes(
       : null);
   const maxImageBytes = Math.floor(deps.env.STORAGE_MAX_IMAGE_MB * 1024 * 1024);
   const maxVideoBytes = Math.floor(deps.env.STORAGE_MAX_VIDEO_MB * 1024 * 1024);
+  const maxDocumentBytes = Math.floor(deps.env.STORAGE_MAX_DOCUMENT_MB * 1024 * 1024);
 
   app.post(
     '/api/v1/media/upload',
@@ -295,7 +296,7 @@ export function registerMediaRoutes(
 
       const filePart = await request.file({
         limits: {
-          fileSize: Math.max(maxImageBytes, maxVideoBytes),
+          fileSize: Math.max(maxImageBytes, maxVideoBytes, maxDocumentBytes),
           files: 1,
         },
       });
@@ -318,10 +319,18 @@ export function registerMediaRoutes(
       }
 
       try {
-        const validated = await validateMediaBuffer(buffer, filePart.filename, {
-          maxImageBytes,
-          maxVideoBytes,
-        });
+        const validated = await validateMediaBuffer(
+          buffer,
+          filePart.filename,
+          {
+            maxImageBytes,
+            maxVideoBytes,
+            maxDocumentBytes,
+          },
+          {
+            allowDocuments: requestedBucket === 'step-attachments',
+          },
+        );
 
         const prefix =
           requestedBucket === 'step-attachments'
@@ -445,6 +454,13 @@ export function registerMediaRoutes(
       reply.header('Accept-Ranges', 'bytes');
       reply.header('Content-Type', result.contentType);
       reply.header('Content-Length', String(result.contentLength));
+      if (
+        !result.contentType.startsWith('image/') &&
+        !result.contentType.startsWith('video/')
+      ) {
+        const safeName = key.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '_') || 'attachment';
+        reply.header('Content-Disposition', `attachment; filename="${safeName}"`);
+      }
       reply.header(
         'Cache-Control',
         deps.env.STORAGE_PUBLIC_MEDIA ? 'public, max-age=3600' : 'private, max-age=300',

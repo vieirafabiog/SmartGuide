@@ -5,17 +5,18 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
   ActivityIndicator,
   Alert,
   Image,
-  Switch,
   Platform,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -33,6 +34,7 @@ import { Training, TrainingStep, StepAttachment, Category, TrainingStatus } from
 import { RichTextEditor } from '../../../components/RichTextEditor';
 import { FilePicker, PickedFileItem } from '../../../components/FilePicker';
 import { AccessDeniedView } from '../../../components/AccessDeniedView';
+import { buildInlineMediaCatalog } from '../../../utils/inlineMedia';
 import { canEditTraining } from '../../../utils/permissions';
 
 export default function EditTrainingStepsScreen() {
@@ -41,6 +43,8 @@ export default function EditTrainingStepsScreen() {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const { user, isLoading: authLoading } = useAuth();
+  const { width } = useWindowDimensions();
+  const isWideLayout = width >= 900;
 
   const topPadding = Platform.OS !== 'web' ? insets.top + 10 : 16;
   const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 24 : 32;
@@ -60,6 +64,7 @@ export default function EditTrainingStepsScreen() {
   const [detailCoverPreviewUrl, setDetailCoverPreviewUrl] = useState('');
   const [detailStatus, setDetailStatus] = useState<TrainingStatus>('draft');
   const [detailIsPublic, setDetailIsPublic] = useState(true);
+  const [detailAllowComments, setDetailAllowComments] = useState(true);
   const [availableCategories, setAvailableCategories] = useState<Category[]>([]);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [isUploadingCover, setIsUploadingCover] = useState(false);
@@ -109,6 +114,7 @@ export default function EditTrainingStepsScreen() {
       setDetailCoverPreviewUrl(resolvedCover);
       setDetailStatus(tData.status);
       setDetailIsPublic(tData.is_public);
+      setDetailAllowComments(tData.allow_comments ?? true);
       setSelectedCategoryIds((tData.categories || []).map((c) => c.id));
 
       // Se estiver arquivado, solicita confirmação para desarquivar antes de permitir edição
@@ -227,6 +233,7 @@ export default function EditTrainingStepsScreen() {
         coverUrl: detailCoverUrl.trim() || null,
         status: detailStatus,
         isPublic: detailIsPublic,
+        allowComments: detailAllowComments,
         categoryIds: selectedCategoryIds,
       });
 
@@ -374,7 +381,13 @@ export default function EditTrainingStepsScreen() {
             storageKey: att.storage_key || att.file_url,
             fileUrl: att.file_url,
             fileType: att.file_type,
-            mimeType: att.mime_type || (att.file_type === 'video' ? 'video/mp4' : 'image/jpeg'),
+            mimeType:
+              att.mime_type ||
+              (att.file_type === 'video'
+                ? 'video/mp4'
+                : att.file_type === 'document'
+                  ? 'application/pdf'
+                  : 'image/jpeg'),
             fileSize: att.file_size || 0,
             attOrder: i + 1,
           });
@@ -644,6 +657,21 @@ export default function EditTrainingStepsScreen() {
             />
           </View>
 
+          {/* Permitir Comentários nas Etapas */}
+          <View style={[styles.switchRow, { borderTopWidth: 0, marginTop: -20 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.switchTitle}>{t('training.edit.allowCommentsLabel')}</Text>
+              <Text style={styles.switchSubtitle}>
+                {t('training.edit.allowCommentsHint')}
+              </Text>
+            </View>
+            <Switch
+              value={detailAllowComments}
+              onValueChange={setDetailAllowComments}
+              trackColor={{ false: colors.border, true: colors.primary }}
+            />
+          </View>
+
           {/* Botão Salvar Detalhes */}
           <TouchableOpacity
             style={styles.saveBtn}
@@ -659,16 +687,24 @@ export default function EditTrainingStepsScreen() {
         </View>
       )}
 
-      {/* =================== ABA: ETAPAS =================== */}
+      {/* =================== ABA: ETAPAS (SPLIT WORKSPACE) =================== */}
       {activeTab === 'steps' && (
-        <>
-          {/* Lista de Etapas */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>{t('training.edit.stepsTitle')}</Text>
-              <Text style={styles.sectionSubtitle}>
-                {t('training.edit.stepsSubtitle')}
-              </Text>
+        <View style={[styles.splitWorkspace, isWideLayout ? styles.splitWorkspaceWide : null]}>
+          {/* Lateral Esquerda: Lista e Reordenação de Etapas */}
+          <View style={[styles.card, isWideLayout ? styles.stepsSidebarCard : null]}>
+            <View style={styles.sidebarHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>
+                  {t('training.edit.stepsTitle')} ({steps.length})
+                </Text>
+                <Text style={styles.sectionSubtitle}>
+                  {t('training.edit.stepsSubtitle')}
+                </Text>
+              </View>
+              <TouchableOpacity style={styles.newStepQuickBtn} onPress={resetForm}>
+                <Ionicons name="add-circle-outline" size={16} color={colors.textInverse} />
+                <Text style={styles.newStepQuickBtnText}>{t('training.edit.newStepShort')}</Text>
+              </TouchableOpacity>
             </View>
 
             {steps.length === 0 ? (
@@ -679,68 +715,88 @@ export default function EditTrainingStepsScreen() {
               </View>
             ) : (
               <View style={styles.stepsList}>
-                {steps.map((step, index) => (
-                  <View key={step.id} style={styles.stepItemRow}>
-                    <View style={styles.stepInfo}>
-                      <View style={styles.orderBadge}>
-                        <Text style={styles.orderBadgeText}>{index + 1}</Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.stepItemTitle}>{step.title}</Text>
-                        {step.attachments && step.attachments.length > 0 && (
-                          <Text style={styles.stepAttInfo}>
-                            📎 {step.attachments.length}
+                {steps.map((step, index) => {
+                  const isSelected = editingStepId === step.id;
+                  return (
+                    <TouchableOpacity
+                      key={step.id}
+                      style={[styles.stepItemRow, isSelected && styles.stepItemRowSelected]}
+                      activeOpacity={0.8}
+                      onPress={() => handleEditStep(step)}
+                    >
+                      <View style={styles.stepInfo}>
+                        <View style={[styles.orderBadge, isSelected && styles.orderBadgeSelected]}>
+                          <Text
+                            style={[
+                              styles.orderBadgeText,
+                              isSelected && styles.orderBadgeTextSelected,
+                            ]}
+                          >
+                            {index + 1}
                           </Text>
-                        )}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.stepItemTitle} numberOfLines={2}>
+                            {step.title}
+                          </Text>
+                          {step.attachments && step.attachments.length > 0 && (
+                            <Text style={styles.stepAttInfo}>
+                              📎 {step.attachments.length}
+                            </Text>
+                          )}
+                        </View>
                       </View>
-                    </View>
 
-                    <View style={styles.stepActions}>
-                      <TouchableOpacity
-                        style={[styles.iconBtn, index === 0 && styles.iconBtnDisabled]}
-                        disabled={index === 0}
-                        onPress={() => moveUp(index)}
-                      >
-                        <Ionicons name="arrow-up" size={16} color={colors.text} />
-                      </TouchableOpacity>
+                      <View style={styles.stepActions}>
+                        <TouchableOpacity
+                          style={[styles.iconBtn, index === 0 && styles.iconBtnDisabled]}
+                          disabled={index === 0}
+                          onPress={() => moveUp(index)}
+                        >
+                          <Ionicons name="arrow-up" size={14} color={colors.text} />
+                        </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={[styles.iconBtn, index === steps.length - 1 && styles.iconBtnDisabled]}
-                        disabled={index === steps.length - 1}
-                        onPress={() => moveDown(index)}
-                      >
-                        <Ionicons name="arrow-down" size={16} color={colors.text} />
-                      </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.iconBtn, index === steps.length - 1 && styles.iconBtnDisabled]}
+                          disabled={index === steps.length - 1}
+                          onPress={() => moveDown(index)}
+                        >
+                          <Ionicons name="arrow-down" size={14} color={colors.text} />
+                        </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={styles.iconBtn}
-                        onPress={() => handleEditStep(step)}
-                      >
-                        <Ionicons name="create-outline" size={16} color={colors.primaryHover} />
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.iconBtn}
-                        onPress={() => handleDeleteStep(step.id, step.title)}
-                      >
-                        <Ionicons name="trash-outline" size={16} color={colors.danger} />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                ))}
+                        <TouchableOpacity
+                          style={styles.iconBtn}
+                          onPress={() => handleDeleteStep(step.id, step.title)}
+                        >
+                          <Ionicons name="trash-outline" size={14} color={colors.danger} />
+                        </TouchableOpacity>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             )}
           </View>
 
-          {/* Formulário: Adicionar ou Editar Etapa */}
-          <View style={[styles.card, { marginTop: 20 }]}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                {editingStepId ? t('training.edit.editStepTitle') : t('training.edit.addStepTitle')}
-              </Text>
+          {/* Painel Direito: Editor da Etapa */}
+          <View style={[styles.card, isWideLayout ? styles.stepEditorPane : null]}>
+            <View style={styles.editorHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>
+                  {editingStepId
+                    ? t('training.edit.editStepTitle')
+                    : t('training.edit.addStepTitle')}
+                </Text>
+                <Text style={styles.sectionSubtitle}>
+                  {editingStepId
+                    ? t('training.edit.editingStepHint')
+                    : t('training.edit.creatingStepHint')}
+                </Text>
+              </View>
               {editingStepId && (
-                <TouchableOpacity onPress={resetForm}>
-                  <Text style={styles.cancelEditLink}>{t('training.edit.cancelEdit')}</Text>
+                <TouchableOpacity style={styles.cancelEditPill} onPress={resetForm}>
+                  <Ionicons name="add" size={14} color={colors.primaryHover} />
+                  <Text style={styles.cancelEditLink}>{t('training.edit.newStepShort')}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -762,90 +818,145 @@ export default function EditTrainingStepsScreen() {
                 value={stepContent}
                 onChangeText={setStepContent}
                 placeholder={t('training.edit.stepContentLabel')}
-                minHeight={180}
+                minHeight={260}
+                attachments={attachments}
+                steps={steps.map((s, idx) => ({
+                  id: s.id,
+                  title: s.title,
+                  orderIndex: idx,
+                }))}
+                currentStepId={editingStepId}
               />
             </View>
 
-            {/* Mídias */}
+            {/* Anexos: Imagens, Vídeos e Documentos */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>{t('training.edit.mediaLabel')}</Text>
               <Text style={styles.helperText}>
-                {t('training.edit.mediaHint')}
+                {t('training.edit.mediaAndDocsHint')}
               </Text>
 
               <FilePicker
-                accept="image/*,video/*"
+                accept="image/*,video/*,.pdf,.docx,.xlsx,.pptx,.txt,.csv"
                 multiple={true}
                 buttonText={t('training.edit.addMediaButton')}
                 isUploading={isUploadingMedia}
                 onFilesSelected={handleFilesSelected}
               />
 
-              {attachments.length > 0 && (
-                <View style={styles.attachmentsList}>
-                  {attachments.map((att, index) => (
-                    <View key={att.id} style={styles.attRow}>
-                      <View style={styles.attRowLeft}>
-                        <Ionicons
-                          name={att.file_type === 'video' ? 'videocam' : 'image'}
-                          size={20}
-                          color={att.file_type === 'video' ? '#9B59B6' : colors.primary}
-                        />
-                        {att.file_type === 'image' && (resolvedThumbUrls[att.id] || att.file_url) ? (
-                          <Image
-                            source={{ uri: resolvedThumbUrls[att.id] || att.file_url }}
-                            style={styles.miniThumbnail}
-                          />
-                        ) : null}
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.attFileName} numberOfLines={1}>
-                            {att.file_name}
-                          </Text>
-                          <Text style={styles.attBadge}>
-                            #{index + 1} • {att.file_type.toUpperCase()}
-                          </Text>
+              {attachments.length > 0 && (() => {
+                const tokenByAttId = new Map(
+                  buildInlineMediaCatalog(attachments).map((entry) => [
+                    entry.attachment.id,
+                    entry.token,
+                  ]),
+                );
+                return (
+                  <View style={styles.attachmentsList}>
+                    {attachments.map((att, index) => {
+                      const inlineToken = tokenByAttId.get(att.id);
+                      const isDoc = att.file_type === 'document';
+                      return (
+                        <View key={att.id} style={styles.attRow}>
+                          <View style={styles.attRowLeft}>
+                            <Ionicons
+                              name={
+                                att.file_type === 'video'
+                                  ? 'videocam'
+                                  : isDoc
+                                    ? 'document-text-outline'
+                                    : 'image'
+                              }
+                              size={20}
+                              color={
+                                att.file_type === 'video'
+                                  ? '#9B59B6'
+                                  : isDoc
+                                    ? '#2563EB'
+                                    : colors.primary
+                              }
+                            />
+                            {att.file_type === 'image' && (resolvedThumbUrls[att.id] || att.file_url) ? (
+                              <Image
+                                source={{ uri: resolvedThumbUrls[att.id] || att.file_url }}
+                                style={styles.miniThumbnail}
+                              />
+                            ) : null}
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.attFileName} numberOfLines={1}>
+                                {att.file_name}
+                              </Text>
+                              <View style={styles.attSubRow}>
+                                <Text style={styles.attBadge}>
+                                  #{index + 1} • {att.file_type.toUpperCase()}
+                                </Text>
+                                {inlineToken && (
+                                  <Text style={styles.attTokenPill}>{inlineToken}</Text>
+                                )}
+                              </View>
+                            </View>
+                          </View>
+
+                          <View style={styles.attActions}>
+                            {inlineToken && (
+                              <TouchableOpacity
+                                style={styles.insertInlineBtn}
+                                onPress={() =>
+                                  setStepContent((prev) =>
+                                    prev ? `${prev}<p>${inlineToken}</p>` : `<p>${inlineToken}</p>`,
+                                  )
+                                }
+                              >
+                                <Ionicons name="add-outline" size={14} color={colors.primaryHover} />
+                                <Text style={styles.insertInlineBtnText}>
+                                  {t('training.edit.insertInText')}
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+
+                            <TouchableOpacity
+                              style={[styles.reorderAttBtn, index === 0 && styles.reorderAttBtnDisabled]}
+                              onPress={() => handleMoveAttachmentUp(index)}
+                              disabled={index === 0}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Ionicons
+                                name="chevron-up"
+                                size={18}
+                                color={index === 0 ? colors.border : colors.text}
+                              />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[
+                                styles.reorderAttBtn,
+                                index === attachments.length - 1 && styles.reorderAttBtnDisabled,
+                              ]}
+                              onPress={() => handleMoveAttachmentDown(index)}
+                              disabled={index === attachments.length - 1}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Ionicons
+                                name="chevron-down"
+                                size={18}
+                                color={index === attachments.length - 1 ? colors.border : colors.text}
+                              />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={styles.removeAttBtn}
+                              onPress={() => handleRemoveAttachment(att.id)}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                            </TouchableOpacity>
+                          </View>
                         </View>
-                      </View>
-
-                      <View style={styles.attActions}>
-                        <TouchableOpacity
-                          style={[styles.reorderAttBtn, index === 0 && styles.reorderAttBtnDisabled]}
-                          onPress={() => handleMoveAttachmentUp(index)}
-                          disabled={index === 0}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                        >
-                          <Ionicons
-                            name="chevron-up"
-                            size={18}
-                            color={index === 0 ? colors.border : colors.text}
-                          />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[styles.reorderAttBtn, index === attachments.length - 1 && styles.reorderAttBtnDisabled]}
-                          onPress={() => handleMoveAttachmentDown(index)}
-                          disabled={index === attachments.length - 1}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                        >
-                          <Ionicons
-                            name="chevron-down"
-                            size={18}
-                            color={index === attachments.length - 1 ? colors.border : colors.text}
-                          />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.removeAttBtn}
-                          onPress={() => handleRemoveAttachment(att.id)}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                        >
-                          <Ionicons name="trash-outline" size={16} color={colors.danger} />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              )}
+                      );
+                    })}
+                  </View>
+                );
+              })()}
             </View>
 
             <TouchableOpacity
@@ -862,7 +973,7 @@ export default function EditTrainingStepsScreen() {
               )}
             </TouchableOpacity>
           </View>
-        </>
+        </View>
       )}
     </ScrollView>
   );
@@ -875,9 +986,64 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: 16,
-    maxWidth: 900,
+    maxWidth: 1280,
     width: '100%',
     alignSelf: 'center',
+  },
+  splitWorkspace: {
+    flexDirection: 'column',
+    gap: 16,
+  },
+  splitWorkspaceWide: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  stepsSidebarCard: {
+    width: 340,
+    flexShrink: 0,
+  },
+  stepEditorPane: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sidebarHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 12,
+  },
+  newStepQuickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 5,
+  },
+  newStepQuickBtnText: {
+    color: colors.textInverse,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  editorHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 12,
+  },
+  cancelEditPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 5,
   },
   loadingContainer: {
     flex: 1,
@@ -997,6 +1163,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
   },
+  stepItemRowSelected: {
+    backgroundColor: colors.primaryLight,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primary,
+  },
   stepInfo: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1011,10 +1182,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  orderBadgeSelected: {
+    backgroundColor: colors.primary,
+  },
   orderBadgeText: {
     color: colors.primaryHover,
     fontSize: 12,
     fontWeight: 'bold',
+  },
+  orderBadgeTextSelected: {
+    color: colors.textInverse,
   },
   stepItemTitle: {
     fontSize: 14,
@@ -1205,10 +1382,43 @@ const styles = StyleSheet.create({
     color: colors.text,
     maxWidth: 240,
   },
+  attSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+    flexWrap: 'wrap',
+  },
   attBadge: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: 'bold',
     color: colors.textSecondary,
+  },
+  attTokenPill: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryHover,
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+    fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
+  },
+  insertInlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  insertInlineBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryHover,
   },
   attActions: {
     flexDirection: 'row',

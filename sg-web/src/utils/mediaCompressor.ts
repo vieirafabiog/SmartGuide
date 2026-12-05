@@ -26,25 +26,51 @@ export const ALLOWED_VIDEO_EXTENSIONS = [
   '.ogv',
 ];
 
+export const ALLOWED_DOCUMENT_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.txt',
+  '.csv',
+];
+
+const ALLOWED_DOCUMENT_MIMES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain',
+  'text/csv',
+];
+
 export interface MediaValidationResult {
   valid: boolean;
-  fileType: 'image' | 'video' | null;
+  fileType: 'image' | 'video' | 'document' | null;
   error?: string;
 }
 
 /**
- * Valida se o arquivo é exclusivamente uma imagem ou vídeo suportado.
- * Impede envio de PDFs, executáveis, documentos ou arquivos desconhecidos.
+ * Valida arquivos permitidos (imagens, vídeos e documentos seguros como PDF/Office/TXT/CSV).
+ * Rejeita SVG, HTML, scripts e executáveis.
  */
 export function validateMediaFile(
   file: File | Blob,
   fileName: string,
-  allowedCategory: 'image' | 'video' | 'any' = 'any'
+  allowedCategory: 'image' | 'video' | 'any' | 'media_and_docs' = 'any'
 ): MediaValidationResult {
   const mime = (file.type || '').toLowerCase();
   const lowerName = fileName.toLowerCase();
   const ext =
     lowerName.lastIndexOf('.') !== -1 ? lowerName.substring(lowerName.lastIndexOf('.')) : '';
+
+  if (ext === '.svg' || ext === '.html' || ext === '.htm' || mime.includes('svg') || mime.includes('html')) {
+    return {
+      valid: false,
+      fileType: null,
+      error: `O arquivo "${fileName}" não é permitido por motivos de segurança.`,
+    };
+  }
 
   const isImageMime = mime.startsWith('image/');
   const isImageExt = ALLOWED_IMAGE_EXTENSIONS.includes(ext);
@@ -53,6 +79,9 @@ export function validateMediaFile(
   const isVideoMime = mime.startsWith('video/');
   const isVideoExt = ALLOWED_VIDEO_EXTENSIONS.includes(ext);
   const isVideo = isVideoMime || isVideoExt;
+
+  const isDocumentExt = ALLOWED_DOCUMENT_EXTENSIONS.includes(ext);
+  const isDocument = isDocumentExt || ALLOWED_DOCUMENT_MIMES.includes(mime);
 
   // Validação restrita para capa (apenas imagem)
   if (allowedCategory === 'image') {
@@ -78,12 +107,14 @@ export function validateMediaFile(
     return { valid: true, fileType: 'video' };
   }
 
-  // Validação geral para etapas do treinamento (apenas imagens e vídeos)
-  if (!isImage && !isVideo) {
+  const allowDocs = allowedCategory === 'media_and_docs';
+  if (!isImage && !isVideo && (!allowDocs || !isDocument)) {
     return {
       valid: false,
       fileType: null,
-      error: `O arquivo "${fileName}" não é suportado. Apenas imagens (JPG, PNG, WEBP) e vídeos (MP4, WEBM, MOV) são permitidos para os treinamentos.`,
+      error: allowDocs
+        ? `O arquivo "${fileName}" não é suportado. Formatos aceitos: imagens, vídeos, PDF, DOCX, XLSX, PPTX, TXT e CSV.`
+        : `O arquivo "${fileName}" não é suportado. Apenas imagens (JPG, PNG, WEBP) e vídeos (MP4, WEBM, MOV) são permitidos.`,
     };
   }
 
@@ -94,7 +125,18 @@ export function validateMediaFile(
     return {
       valid: false,
       fileType: 'video',
-      error: `O vídeo "${fileName}" possui ${sizeMB} MB. O limite máximo permitido para vídeos é de 50 MB para economizar espaço de armazenamento.`,
+      error: `O vídeo "${fileName}" possui ${sizeMB} MB. O limite máximo permitido para vídeos é de 50 MB.`,
+    };
+  }
+
+  // Limite de segurança para documentos (25 MB)
+  const MAX_DOC_SIZE = 25 * 1024 * 1024;
+  if (allowDocs && isDocument && !isImage && !isVideo && file.size > MAX_DOC_SIZE) {
+    const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+    return {
+      valid: false,
+      fileType: 'document',
+      error: `O documento "${fileName}" possui ${sizeMB} MB. O limite máximo permitido é de 25 MB.`,
     };
   }
 
@@ -111,7 +153,7 @@ export function validateMediaFile(
 
   return {
     valid: true,
-    fileType: isImage ? 'image' : 'video',
+    fileType: isImage ? 'image' : isVideo ? 'video' : 'document',
   };
 }
 

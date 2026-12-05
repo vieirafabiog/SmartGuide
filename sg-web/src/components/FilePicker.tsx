@@ -13,6 +13,7 @@ import {
 import { colors } from '../constants/colors';
 import type { NativeUploadFile } from '../services/storage.service';
 import {
+  ALLOWED_DOCUMENT_EXTENSIONS,
   ALLOWED_IMAGE_EXTENSIONS,
   ALLOWED_VIDEO_EXTENSIONS,
   validateMediaFile,
@@ -47,8 +48,14 @@ export const FilePicker: React.FC<FilePickerProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const allowedCategory: 'image' | 'video' | 'any' =
-    accept === 'image/*' ? 'image' : accept === 'video/*' ? 'video' : 'any';
+  const allowedCategory: 'image' | 'video' | 'any' | 'media_and_docs' =
+    accept === 'image/*'
+      ? 'image'
+      : accept === 'video/*'
+        ? 'video'
+        : accept.includes('.pdf') || ALLOWED_DOCUMENT_EXTENSIONS.some((ext) => accept.includes(ext))
+          ? 'media_and_docs'
+          : 'any';
 
   const handleNativePick = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();

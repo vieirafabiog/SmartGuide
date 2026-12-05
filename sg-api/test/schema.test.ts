@@ -17,6 +17,8 @@ describe('sg-api single-tenant Drizzle PostgreSQL schema', () => {
       getTableConfig(schema.stepAttachments),
       getTableConfig(schema.trainingPermissions),
       getTableConfig(schema.trainingProgress),
+      getTableConfig(schema.stepComments),
+      getTableConfig(schema.trainingReviews),
       getTableConfig(schema.apiKeys),
     ];
 
@@ -34,6 +36,8 @@ describe('sg-api single-tenant Drizzle PostgreSQL schema', () => {
       'step_attachments',
       'training_permissions',
       'training_progress',
+      'step_comments',
+      'training_reviews',
       'api_keys',
     ]);
   });
@@ -52,6 +56,8 @@ describe('sg-api single-tenant Drizzle PostgreSQL schema', () => {
       schema.stepAttachments,
       schema.trainingPermissions,
       schema.trainingProgress,
+      schema.stepComments,
+      schema.trainingReviews,
       schema.apiKeys,
     ];
 
@@ -64,7 +70,7 @@ describe('sg-api single-tenant Drizzle PostgreSQL schema', () => {
     }
 
     expect(schema.USER_ROLES).toEqual(['admin', 'creator', 'user']);
-    expect(schema.ATTACHMENT_TYPES).toEqual(['image', 'video']);
+    expect(schema.ATTACHMENT_TYPES).toEqual(['image', 'video', 'document']);
   });
 
   it('defines unique constraints on training_permissions and training_progress', () => {

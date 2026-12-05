@@ -8,13 +8,14 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { SUPPORTED_LOCALES, user } from './auth.js';
 
 export const TRAINING_STATUSES = ['draft', 'published', 'archived'] as const;
 export type TrainingStatus = (typeof TRAINING_STATUSES)[number];
 
-export const ATTACHMENT_TYPES = ['image', 'video'] as const;
+export const ATTACHMENT_TYPES = ['image', 'video', 'document'] as const;
 export type AttachmentType = (typeof ATTACHMENT_TYPES)[number];
 
 export const PERMISSION_LEVELS = ['owner', 'editor', 'viewer'] as const;
@@ -52,6 +53,7 @@ export const trainings = pgTable(
     coverUrl: text('cover_url'),
     status: text('status', { enum: TRAINING_STATUSES }).notNull().default('draft'),
     isPublic: boolean('is_public').notNull().default(true),
+    allowComments: boolean('allow_comments').notNull().default(true),
     createdBy: text('created_by')
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
@@ -154,6 +156,56 @@ export const trainingProgress = pgTable(
   (table) => [
     uniqueIndex('training_progress_user_step_uidx').on(table.userId, table.stepId),
     index('training_progress_user_training_idx').on(table.userId, table.trainingId),
+  ],
+);
+
+export const stepComments = pgTable(
+  'step_comments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    trainingId: uuid('training_id')
+      .notNull()
+      .references(() => trainings.id, { onDelete: 'cascade' }),
+    stepId: uuid('step_id')
+      .notNull()
+      .references(() => trainingSteps.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    parentId: uuid('parent_id').references((): AnyPgColumn => stepComments.id, {
+      onDelete: 'cascade',
+    }),
+    content: text('content').notNull(),
+    isPrivate: boolean('is_private').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('step_comments_step_created_idx').on(table.stepId, table.createdAt),
+    index('step_comments_training_idx').on(table.trainingId),
+    index('step_comments_parent_idx').on(table.parentId),
+  ],
+);
+
+export const trainingReviews = pgTable(
+  'training_reviews',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    trainingId: uuid('training_id')
+      .notNull()
+      .references(() => trainings.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull().default(''),
+    isPublic: boolean('is_public').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('training_reviews_training_user_uidx').on(table.trainingId, table.userId),
+    index('training_reviews_training_idx').on(table.trainingId),
   ],
 );
 

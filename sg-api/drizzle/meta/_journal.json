@@ -15,6 +15,13 @@
       "when": 1794583790193,
       "tag": "0001_enable_pg_trgm_search",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796470482094,
+      "tag": "0002_add_comments_reviews_and_documents",
+      "breakpoints": true
     }
   ]
 }

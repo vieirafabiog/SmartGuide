@@ -3,7 +3,7 @@
 // Réplica aprimorada do Power Apps com modo Visão Geral e Modo Estudo (Player)
 // ==============================================================================
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   Platform,
   Modal,
   Alert,
+  Linking,
   StyleProp,
   ViewStyle,
 } from 'react-native';
@@ -25,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { colors } from '../../../constants/colors';
 import { translateApiError } from '../../../i18n/errorMapper';
 import { useAuth } from '../../../context/AuthContext';
-import { ApiError } from '../../../services/apiClient';
+import { ApiError, getApiAuthToken } from '../../../services/apiClient';
 import { trainingsService } from '../../../services/trainings.service';
 import { stepsService } from '../../../services/steps.service';
 import { progressService } from '../../../services/progress.service';
@@ -34,9 +35,12 @@ import { pdfService } from '../../../services/pdf.service';
 import { storageService } from '../../../services/storage.service';
 import { Training, TrainingStep, StepAttachment } from '../../../types/database';
 import { RichTextViewer } from '../../../components/RichTextViewer';
+import { StepCommentsSection } from '../../../components/StepCommentsSection';
+import { TrainingReviewsSection } from '../../../components/TrainingReviewsSection';
 import { AccessDeniedView } from '../../../components/AccessDeniedView';
 import { Header } from '../../../components/Header';
 import { Footer } from '../../../components/Footer';
+import { findReferencedInlineMediaIds } from '../../../utils/inlineMedia';
 import { canEditTraining, canManageTrainingOwnership } from '../../../utils/permissions';
 
 function NativeVideoPlayer({
@@ -107,6 +111,20 @@ export default function TrainingPlayerScreen() {
   // Modo da tela: 'overview' (visão geral/detalhes) ou 'study' (player de estudo)
   const [mode, setMode] = useState<'overview' | 'study'>('overview');
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const scrollViewRef = useRef<ScrollView | null>(null);
+
+  // Garante retorno ao topo sempre que abrir uma etapa ou trocar entre etapas/modos
+  useEffect(() => {
+    const resetScroll = () => {
+      scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+    };
+    resetScroll();
+    if (typeof requestAnimationFrame !== 'undefined') {
+      const raf = requestAnimationFrame(resetScroll);
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [mode, currentStepIndex]);
 
   // Carrega os dados do treinamento, etapas e progresso do usuário (com suporte offline instantâneo e auto-update)
   const loadData = useCallback(async () => {
@@ -373,6 +391,17 @@ export default function TrainingPlayerScreen() {
     }
   };
 
+  const handleNavigateToStep = useCallback(
+    (targetStepId: string) => {
+      const idx = steps.findIndex((s) => s.id === targetStepId);
+      if (idx !== -1) {
+        setCurrentStepIndex(idx);
+        setMode('study');
+      }
+    },
+    [steps],
+  );
+
   if (authLoading || !user || loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -402,12 +431,56 @@ export default function TrainingPlayerScreen() {
     );
   }
 
+  const handleOpenDocument = async (att: StepAttachment) => {
+    const resolved = resolvedMediaUrls[att.id] || (await storageService.resolveMediaUrl(att.file_url));
+    if (!resolved) return;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const token = getApiAuthToken();
+        const res = await fetch(resolved, {
+          method: 'GET',
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = att.file_name || 'documento';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } catch {
+        window.open(resolved, '_blank', 'noopener,noreferrer');
+      }
+    } else {
+      await Linking.openURL(resolved);
+    }
+  };
+
   const progressPercent =
     steps.length > 0 ? Math.round((completedStepIds.length / steps.length) * 100) : 0;
   const currentStep = steps[currentStepIndex];
   const isCurrentStepCompleted = currentStep ? completedStepIds.includes(currentStep.id) : false;
   const canEdit = canEditTraining(user, training);
   const canManageOwnership = canManageTrainingOwnership(user, training);
+
+  const currentStepAttachments = currentStep?.attachments || [];
+  const referencedInlineIds = findReferencedInlineMediaIds(
+    currentStep?.content,
+    currentStepAttachments,
+  );
+  const galleryVisualAttachments = currentStepAttachments.filter(
+    (att) =>
+      (att.file_type === 'image' || att.file_type === 'video') &&
+      !referencedInlineIds.has(att.id),
+  );
+  const documentAttachments = currentStepAttachments.filter(
+    (att) => att.file_type === 'document',
+  );
 
   const handleEditTraining = async () => {
     if (!training) return;
@@ -453,7 +526,11 @@ export default function TrainingPlayerScreen() {
     <View style={styles.container}>
       <Header />
 
-      <ScrollView style={styles.scrollArea} contentContainerStyle={styles.contentContainer}>
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.scrollArea}
+        contentContainerStyle={styles.contentContainer}
+      >
         {/* Barra Superior de Navegação */}
         <View style={styles.topNavigation}>
           <TouchableOpacity
@@ -562,6 +639,18 @@ export default function TrainingPlayerScreen() {
               </View>
 
               <Text style={styles.trainingTitle}>{training.title}</Text>
+
+              {(training.rating_count ?? 0) > 0 && (
+                <View style={styles.overviewRatingRow}>
+                  <Ionicons name="star" size={16} color="#F59E0B" />
+                  <Text style={styles.overviewRatingScore}>
+                    {(training.rating_average ?? 0).toFixed(1)}
+                  </Text>
+                  <Text style={styles.overviewRatingCount}>
+                    ({t('training.reviews.countLabel', { count: training.rating_count })})
+                  </Text>
+                </View>
+              )}
 
               {/* Barra de Progresso Geral */}
               <View style={styles.progressSection}>
@@ -672,7 +761,10 @@ export default function TrainingPlayerScreen() {
               {/* Descrição em Texto Rico */}
               <View style={styles.descSection}>
                 <Text style={styles.sectionHeading}>{t('training.edit.descriptionLabel')}</Text>
-                <RichTextViewer content={training.description} />
+                <RichTextViewer
+                  content={training.description}
+                  onNavigateToStep={handleNavigateToStep}
+                />
               </View>
 
               {/* Lista das Etapas */}
@@ -706,6 +798,23 @@ export default function TrainingPlayerScreen() {
                   );
                 })}
               </View>
+
+              {/* Avaliações e Estrelas do Treinamento */}
+              <TrainingReviewsSection
+                trainingId={training.id}
+                currentUserId={user.id}
+                onSummaryUpdated={(summary) =>
+                  setTraining((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          rating_average: summary.rating_average,
+                          rating_count: summary.rating_count,
+                        }
+                      : prev,
+                  )
+                }
+              />
             </View>
           </View>
         ) : (
@@ -724,13 +833,19 @@ export default function TrainingPlayerScreen() {
               <Text style={styles.currentStepTitle}>{currentStep?.title}</Text>
             </View>
 
-            {/* Conteúdo Rico da Etapa */}
+            {/* Conteúdo Rico da Etapa (com suporte a mídia inline, links de etapa, tabelas, etc.) */}
             <View style={styles.stepBody}>
-              <RichTextViewer content={currentStep?.content} />
+              <RichTextViewer
+                content={currentStep?.content}
+                attachments={currentStepAttachments}
+                resolvedMediaUrls={resolvedMediaUrls}
+                onNavigateToStep={handleNavigateToStep}
+                onExpandMedia={setExpandedMedia}
+              />
             </View>
 
-            {/* Galeria de Anexos (se houver) */}
-            {currentStep?.attachments && currentStep.attachments.length > 0 && (
+            {/* Galeria de Mídias Não Incorporadas no Texto */}
+            {galleryVisualAttachments.length > 0 && (
               <View style={styles.attachmentsSection}>
                 <View style={styles.attachmentsHeaderRow}>
                   <Text style={styles.attachmentsTitle}>{t('training.player.attachmentsTitle')}</Text>
@@ -738,7 +853,7 @@ export default function TrainingPlayerScreen() {
                     {t('training.player.attachmentsSubtitle')}
                   </Text>
                 </View>
-                {currentStep.attachments.map((att) => {
+                {galleryVisualAttachments.map((att) => {
                   const mediaUri = resolvedMediaUrls[att.id] || att.file_url;
                   return (
                   <View key={att.id} style={styles.attItem}>
@@ -804,6 +919,36 @@ export default function TrainingPlayerScreen() {
                       <Text style={styles.attFileName}>{att.file_name}</Text>
                     </View>
                   </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {/* Documentos Anexados (.pdf, .docx, .xlsx, .pptx, .txt, .csv) */}
+            {documentAttachments.length > 0 && (
+              <View style={styles.documentsSection}>
+                <Text style={styles.attachmentsTitle}>{t('training.player.documentsTitle')}</Text>
+                {documentAttachments.map((doc) => {
+                  const kb = doc.file_size ? Math.max(1, Math.round(doc.file_size / 1024)) : null;
+                  return (
+                    <TouchableOpacity
+                      key={doc.id}
+                      style={styles.documentRow}
+                      onPress={() => void handleOpenDocument(doc)}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="document-text-outline" size={20} color="#2563EB" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.documentName} numberOfLines={1}>
+                          {doc.file_name}
+                        </Text>
+                        {kb !== null && <Text style={styles.documentSize}>{kb} KB</Text>}
+                      </View>
+                      <View style={styles.documentDownloadPill}>
+                        <Ionicons name="download-outline" size={14} color={colors.primaryHover} />
+                        <Text style={styles.documentDownloadText}>{t('training.player.downloadFile')}</Text>
+                      </View>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
@@ -882,6 +1027,17 @@ export default function TrainingPlayerScreen() {
                 </TouchableOpacity>
               )}
             </View>
+
+            {/* Comentários e Respostas da Etapa */}
+            {currentStep && (
+              <StepCommentsSection
+                trainingId={training.id}
+                stepId={currentStep.id}
+                allowComments={training.allow_comments !== false}
+                currentUserId={user.id}
+                canModerate={canManageOwnership}
+              />
+            )}
           </View>
         )}
       </ScrollView>
@@ -1624,5 +1780,61 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 13,
     fontWeight: '600',
+  },
+  overviewRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  overviewRatingScore: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  overviewRatingCount: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  documentsSection: {
+    marginBottom: 20,
+    gap: 8,
+  },
+  documentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  documentName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  documentSize: {
+    fontSize: 11,
+    color: colors.textMuted,
+    marginTop: 1,
+  },
+  documentDownloadPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  documentDownloadText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryHover,
   },
 });

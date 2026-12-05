@@ -15,6 +15,9 @@ interface ApiTraining {
   coverUrl: string | null;
   status: TrainingStatus;
   isPublic: boolean;
+  allowComments?: boolean;
+  ratingAverage?: number;
+  ratingCount?: number;
   createdBy: string;
   creatorName?: string | null;
   categories?: ApiTrainingCategory[];
@@ -60,6 +63,9 @@ function mapTraining(raw: ApiTraining): Training {
     cover_url: raw.coverUrl,
     status: raw.status,
     is_public: raw.isPublic,
+    allow_comments: raw.allowComments ?? true,
+    rating_average: raw.ratingAverage ?? 0,
+    rating_count: raw.ratingCount ?? 0,
     created_by: raw.createdBy,
     created_at: raw.createdAt,
     updated_at: raw.updatedAt,
@@ -113,6 +119,7 @@ export const trainingsService = {
     coverUrl?: string | null;
     status?: TrainingStatus;
     isPublic?: boolean;
+    allowComments?: boolean;
     categoryIds?: string[];
   }): Promise<Training> {
     const res = await apiClient.post<{ training: ApiTraining }>('/api/v1/trainings', {
@@ -121,6 +128,7 @@ export const trainingsService = {
       coverUrl: input.coverUrl ?? null,
       status: input.status ?? 'draft',
       isPublic: input.isPublic ?? true,
+      allowComments: input.allowComments ?? true,
       categoryIds: input.categoryIds ?? [],
     });
     return mapTraining(res.training);
@@ -134,6 +142,7 @@ export const trainingsService = {
       coverUrl: string | null;
       status: TrainingStatus;
       isPublic: boolean;
+      allowComments: boolean;
       categoryIds: string[];
     }>,
   ): Promise<Training> {

@@ -90,6 +90,17 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
           {training.title}
         </Text>
 
+        {/* Média de Avaliação (Estrelas) */}
+        {(training.rating_count ?? 0) > 0 && (
+          <View style={styles.ratingRow}>
+            <Ionicons name="star" size={13} color="#F59E0B" />
+            <Text style={styles.ratingScore}>
+              {(training.rating_average ?? 0).toFixed(1)}
+            </Text>
+            <Text style={styles.ratingCount}>({training.rating_count})</Text>
+          </View>
+        )}
+
         {/* Barra de Progresso */}
         <View style={styles.progressContainer}>
           <View style={styles.progressBarBackground}>
@@ -230,8 +241,24 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: colors.text,
     lineHeight: 20,
-    marginBottom: 12,
+    marginBottom: 8,
     minHeight: 40,
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 8,
+  },
+  ratingScore: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  ratingCount: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontWeight: '600',
   },
   progressContainer: {
     marginBottom: 12,

@@ -93,7 +93,16 @@ describe('Postgres pool health & advisory-lock migration runner', () => {
     expect(journal.entries.map((e) => e.tag)).toEqual([
       '0000_init_schema',
       '0001_enable_pg_trgm_search',
+      '0002_add_comments_reviews_and_documents',
     ]);
+
+    const commentsSql = readFileSync(
+      resolve(drizzleDir, '0002_add_comments_reviews_and_documents.sql'),
+      'utf8',
+    );
+    expect(commentsSql).toContain('CREATE TABLE "step_comments"');
+    expect(commentsSql).toContain('CREATE TABLE "training_reviews"');
+    expect(commentsSql).toContain('ADD COLUMN "allow_comments"');
 
     const initSql = readFileSync(resolve(drizzleDir, '0000_init_schema.sql'), 'utf8');
     expect(initSql).toContain('CREATE TABLE "trainings"');

@@ -68,6 +68,12 @@ Common `errorCode` values mapped by `sg-web` (`src/i18n/errorMapper.ts`): `UNAUT
 | `GET` | `/api/v1/trainings/:id/progress/users` | `owner` / `admin` | Paginated per-user progress report with search, status filter, sort, and KPI summary. |
 | `GET` | `/api/v1/trainings/:id/progress/users/:userId` | `owner` / `admin` | Step-by-step completion detail for a specific user in a training. |
 | `GET` | `/api/v1/trainings/:id/progress/export` | `owner` / `admin` | Export per-user training progress report as UTF-8 CSV. |
+| `GET` | `/api/v1/trainings/:id/steps/:stepId/comments` | Session | List visible comments and threaded replies for a step (private threads visible only to author and owners). |
+| `POST` | `/api/v1/trainings/:id/steps/:stepId/comments` | Session | Post a public or owner-only comment/reply on a step when `allowComments` is enabled. |
+| `DELETE` | `/api/v1/comments/:commentId` | Author / `owner` / `admin` | Delete a step comment and its replies. |
+| `GET` | `/api/v1/trainings/:id/reviews` | Session | Get global star rating summary (counting public + private reviews) and visible written reviews. |
+| `PUT` | `/api/v1/trainings/:id/reviews/me` | Session | Submit or update current user's 1–5 star rating and public or owner-only review. |
+| `DELETE` | `/api/v1/trainings/:id/reviews/me` | Session | Delete current user's review for a training. |
 
 ---
 

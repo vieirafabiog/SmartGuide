@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  avg,
   count,
   desc,
   eq,
@@ -23,6 +24,7 @@ import {
   stepAttachments,
   trainingCategories,
   trainingPermissions,
+  trainingReviews,
   trainings,
   trainingSteps,
   user,
@@ -47,6 +49,9 @@ export interface TrainingRecord {
   coverUrl: string | null;
   status: TrainingStatus;
   isPublic: boolean;
+  allowComments?: boolean;
+  ratingAverage?: number;
+  ratingCount?: number;
   createdBy: string;
   creatorName: string | null;
   categories: TrainingCategorySummary[];
@@ -85,6 +90,7 @@ export interface CreateTrainingInput {
   coverUrl?: string | null;
   status?: TrainingStatus;
   isPublic?: boolean;
+  allowComments?: boolean;
   categoryIds?: string[];
 }
 
@@ -97,6 +103,7 @@ export interface UpdateTrainingInput {
   coverUrl?: string | null;
   status?: TrainingStatus;
   isPublic?: boolean;
+  allowComments?: boolean;
   categoryIds?: string[];
 }
 
@@ -133,6 +140,7 @@ export interface TrainingsRepository {
     coverUrl: string | null;
     status: TrainingStatus;
     isPublic: boolean;
+    allowComments?: boolean;
     createdBy: string;
     categoryIds: readonly string[];
   }): Promise<TrainingRecord>;
@@ -145,6 +153,7 @@ export interface TrainingsRepository {
       coverUrl: string | null;
       status: TrainingStatus;
       isPublic: boolean;
+      allowComments: boolean;
     }>,
     categoryIds?: readonly string[],
   ): Promise<TrainingRecord | null>;
@@ -299,6 +308,34 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
     return map;
   }
 
+  async function loadRatingsByTrainingIds(
+    trainingIds: readonly string[],
+  ): Promise<Map<string, { average: number; count: number }>> {
+    const map = new Map<string, { average: number; count: number }>();
+    if (trainingIds.length === 0) return map;
+
+    const rows = await db
+      .select({
+        trainingId: trainingReviews.trainingId,
+        total: count(),
+        avgRating: avg(trainingReviews.rating),
+      })
+      .from(trainingReviews)
+      .where(inArray(trainingReviews.trainingId, [...trainingIds]))
+      .groupBy(trainingReviews.trainingId);
+
+    for (const row of rows) {
+      const totalCount = Number(row.total ?? 0);
+      const rawAvg = row.avgRating !== null ? Number(row.avgRating) : 0;
+      map.set(row.trainingId, {
+        count: totalCount,
+        average: totalCount === 0 ? 0 : Math.round(rawAvg * 10) / 10,
+      });
+    }
+
+    return map;
+  }
+
   return {
     async listTrainings(input: ListTrainingsInput): Promise<ListTrainingsResult> {
       const conditions: SQL[] = [];
@@ -408,6 +445,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           coverUrl: trainings.coverUrl,
           status: trainings.status,
           isPublic: trainings.isPublic,
+          allowComments: trainings.allowComments,
           createdBy: trainings.createdBy,
           creatorName: user.name,
           createdAt: trainings.createdAt,
@@ -421,27 +459,34 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
         .offset(offset);
 
       const ids = rows.map((row) => row.id);
-      const [categoriesMap, stepCountsMap, permissionsMap] = await Promise.all([
+      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap] = await Promise.all([
         loadCategoriesByTrainingIds(ids),
         loadStepCountsByTrainingIds(ids),
         loadPermissionsByTrainingIds(ids, input.actorId),
+        loadRatingsByTrainingIds(ids),
       ]);
 
-      const items: TrainingRecord[] = rows.map((row) => ({
-        id: row.id,
-        title: row.title,
-        description: row.description,
-        coverUrl: row.coverUrl,
-        status: row.status,
-        isPublic: row.isPublic,
-        createdBy: row.createdBy,
-        creatorName: row.creatorName ?? null,
-        categories: categoriesMap.get(row.id) ?? [],
-        stepCount: stepCountsMap.get(row.id) ?? 0,
-        permissionLevel: permissionsMap.get(row.id) ?? null,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      }));
+      const items: TrainingRecord[] = rows.map((row) => {
+        const ratingStats = ratingsMap.get(row.id);
+        return {
+          id: row.id,
+          title: row.title,
+          description: row.description,
+          coverUrl: row.coverUrl,
+          status: row.status,
+          isPublic: row.isPublic,
+          allowComments: row.allowComments,
+          ratingAverage: ratingStats?.average ?? 0,
+          ratingCount: ratingStats?.count ?? 0,
+          createdBy: row.createdBy,
+          creatorName: row.creatorName ?? null,
+          categories: categoriesMap.get(row.id) ?? [],
+          stepCount: stepCountsMap.get(row.id) ?? 0,
+          permissionLevel: permissionsMap.get(row.id) ?? null,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        };
+      });
 
       return {
         trainings: items,
@@ -463,6 +508,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           coverUrl: trainings.coverUrl,
           status: trainings.status,
           isPublic: trainings.isPublic,
+          allowComments: trainings.allowComments,
           createdBy: trainings.createdBy,
           creatorName: user.name,
           createdAt: trainings.createdAt,
@@ -476,11 +522,14 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
       const row = rows[0];
       if (!row) return null;
 
-      const [categoriesMap, stepCountsMap, permissionsMap] = await Promise.all([
+      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap] = await Promise.all([
         loadCategoriesByTrainingIds([row.id]),
         loadStepCountsByTrainingIds([row.id]),
         loadPermissionsByTrainingIds([row.id], actorId),
+        loadRatingsByTrainingIds([row.id]),
       ]);
+
+      const ratingStats = ratingsMap.get(row.id);
 
       return {
         id: row.id,
@@ -489,6 +538,9 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
         coverUrl: row.coverUrl,
         status: row.status,
         isPublic: row.isPublic,
+        allowComments: row.allowComments,
+        ratingAverage: ratingStats?.average ?? 0,
+        ratingCount: ratingStats?.count ?? 0,
         createdBy: row.createdBy,
         creatorName: row.creatorName ?? null,
         categories: categoriesMap.get(row.id) ?? [],
@@ -593,6 +645,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
             coverUrl: input.coverUrl,
             status: input.status,
             isPublic: input.isPublic,
+            allowComments: input.allowComments ?? true,
             createdBy: input.createdBy,
           })
           .returning({ id: trainings.id });
@@ -794,6 +847,7 @@ export class TrainingsService {
       coverUrl: input.coverUrl ?? null,
       status: input.status ?? 'draft',
       isPublic: input.isPublic ?? true,
+      allowComments: input.allowComments ?? true,
       createdBy: input.actorId,
       categoryIds,
     });
@@ -839,6 +893,7 @@ export class TrainingsService {
       coverUrl: string | null;
       status: TrainingStatus;
       isPublic: boolean;
+      allowComments: boolean;
     }> = {};
 
     if (input.title !== undefined) patch.title = input.title;
@@ -863,6 +918,7 @@ export class TrainingsService {
     }
     if (input.status !== undefined) patch.status = input.status;
     if (input.isPublic !== undefined) patch.isPublic = input.isPublic;
+    if (input.allowComments !== undefined) patch.allowComments = input.allowComments;
 
     const updated = await this.repo.updateTraining(
       input.trainingId,

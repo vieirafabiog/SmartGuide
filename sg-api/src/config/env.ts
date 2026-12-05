@@ -115,6 +115,7 @@ const rawEnvSchema = z
     STORAGE_DRIVER: z.enum(['local', 's3', 'azure', 'sharepoint']).default('local'),
     STORAGE_MAX_IMAGE_MB: z.coerce.number().positive().max(100).default(10),
     STORAGE_MAX_VIDEO_MB: z.coerce.number().positive().max(2048).default(150),
+    STORAGE_MAX_DOCUMENT_MB: z.coerce.number().positive().max(100).default(25),
     STORAGE_PUBLIC_MEDIA: envBoolean(false),
 
     LOCAL_STORAGE_PATH: z.preprocess(

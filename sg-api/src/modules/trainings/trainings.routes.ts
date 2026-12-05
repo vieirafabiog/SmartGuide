@@ -44,6 +44,7 @@ const createTrainingSchema = z.object({
   coverUrl: coverUrlSchema.nullable().optional(),
   status: z.enum(TRAINING_STATUSES).optional(),
   isPublic: z.boolean().optional(),
+  allowComments: z.boolean().optional(),
   categoryIds: z.array(z.string().uuid()).max(50).optional(),
 });
 
@@ -54,6 +55,7 @@ const updateTrainingSchema = z
     coverUrl: coverUrlSchema.nullable().optional(),
     status: z.enum(TRAINING_STATUSES).optional(),
     isPublic: z.boolean().optional(),
+    allowComments: z.boolean().optional(),
     categoryIds: z.array(z.string().uuid()).max(50).optional(),
   })
   .refine(
@@ -63,6 +65,7 @@ const updateTrainingSchema = z
       data.coverUrl !== undefined ||
       data.status !== undefined ||
       data.isPublic !== undefined ||
+      data.allowComments !== undefined ||
       data.categoryIds !== undefined,
     { message: 'At least one training field must be provided' },
   );
@@ -172,6 +175,7 @@ export function registerTrainingRoutes(
           coverUrl: parsed.data.coverUrl,
           status: parsed.data.status,
           isPublic: parsed.data.isPublic,
+          allowComments: parsed.data.allowComments,
           categoryIds: parsed.data.categoryIds,
         });
         return reply.code(201).send({ training });
@@ -212,6 +216,7 @@ export function registerTrainingRoutes(
           coverUrl: parsed.data.coverUrl,
           status: parsed.data.status,
           isPublic: parsed.data.isPublic,
+          allowComments: parsed.data.allowComments,
           categoryIds: parsed.data.categoryIds,
         });
         return reply.code(200).send({ training });

@@ -49,6 +49,7 @@ export default function CreateTrainingScreen() {
   // Todo novo treinamento é sempre criado com status "draft" (Rascunho)
   const status: TrainingStatus = 'draft';
   const [isPublic, setIsPublic] = useState(true);
+  const [allowComments, setAllowComments] = useState(true);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [availableCategories, setAvailableCategories] = useState<Category[]>([]);
   const [saving, setSaving] = useState(false);
@@ -121,6 +122,7 @@ export default function CreateTrainingScreen() {
         coverUrl: coverUrl.trim() || null,
         status,
         isPublic,
+        allowComments,
         categoryIds: selectedCategoryIds,
       });
 
@@ -251,6 +253,19 @@ export default function CreateTrainingScreen() {
           <Switch
             value={isPublic}
             onValueChange={setIsPublic}
+            trackColor={{ false: colors.border, true: colors.primary }}
+          />
+        </View>
+
+        {/* Permitir Comentários nas Etapas */}
+        <View style={[styles.switchRow, { borderTopWidth: 0, marginTop: -12 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.switchTitle}>{t('training.edit.allowCommentsLabel')}</Text>
+            <Text style={styles.switchSubtitle}>{t('training.edit.allowCommentsHint')}</Text>
+          </View>
+          <Switch
+            value={allowComments}
+            onValueChange={setAllowComments}
             trackColor={{ false: colors.border, true: colors.primary }}
           />
         </View>
