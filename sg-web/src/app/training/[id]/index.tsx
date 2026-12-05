@@ -35,6 +35,7 @@ import { pdfService } from '../../../services/pdf.service';
 import { storageService } from '../../../services/storage.service';
 import { Training, TrainingStep, StepAttachment } from '../../../types/database';
 import { RichTextViewer } from '../../../components/RichTextViewer';
+import { RatingStars } from '../../../components/RatingStars';
 import { StepCommentsSection } from '../../../components/StepCommentsSection';
 import { TrainingReviewsSection } from '../../../components/TrainingReviewsSection';
 import { AccessDeniedView } from '../../../components/AccessDeniedView';
@@ -42,6 +43,19 @@ import { Header } from '../../../components/Header';
 import { Footer } from '../../../components/Footer';
 import { findReferencedInlineMediaIds } from '../../../utils/inlineMedia';
 import { canEditTraining, canManageTrainingOwnership } from '../../../utils/permissions';
+
+function buildStepsSignature(list: readonly TrainingStep[]): string {
+  return [...list]
+    .sort((a, b) => a.step_order - b.step_order)
+    .map((s) => {
+      const atts = [...(s.attachments ?? [])]
+        .sort((a, b) => (a.att_order ?? 0) - (b.att_order ?? 0))
+        .map((a) => `${a.id}:${a.att_order ?? 0}:${a.file_name}:${a.file_type}`)
+        .join(',');
+      return `${s.id}|${s.step_order}|${s.title}|${s.content ?? ''}|${s.updated_at ?? ''}|${atts}`;
+    })
+    .join('||');
+}
 
 function NativeVideoPlayer({
   uri,
@@ -182,11 +196,16 @@ export default function TrainingPlayerScreen() {
         const serverUpdatedAt = onlineTraining.updated_at;
         const localUpdatedAt = offlineData.training.updated_at;
 
-        const hasModifications =
-          serverUpdatedAt &&
+        const hasTimestampChange =
+          Boolean(serverUpdatedAt) &&
           (!localUpdatedAt ||
             new Date(serverUpdatedAt).getTime() > new Date(localUpdatedAt).getTime() ||
             serverUpdatedAt !== localUpdatedAt);
+
+        const hasStepsChange =
+          buildStepsSignature(onlineSteps) !== buildStepsSignature(offlineData.steps);
+
+        const hasModifications = hasTimestampChange || hasStepsChange;
 
         if (hasModifications) {
           setIsAutoUpdating(true);
@@ -206,32 +225,41 @@ export default function TrainingPlayerScreen() {
                 setSteps(freshOffline.steps);
                 setAutoUpdateMessage(t('training.player.autoUpdated'));
                 setTimeout(() => setAutoUpdateMessage(null), 3500);
+              } else {
+                setTraining(onlineTraining);
+                setSteps(onlineSteps);
               }
+            } else {
+              setTraining(onlineTraining);
+              setSteps(onlineSteps);
+              setAutoUpdateMessage(null);
             }
           } catch (syncErr) {
             console.warn('[AutoUpdate] Erro na sincronização automática:', syncErr);
+            setTraining(onlineTraining);
+            setSteps(onlineSteps);
+            setAutoUpdateMessage(null);
           } finally {
             setIsAutoUpdating(false);
           }
-          return;
+        } else {
+          setTraining((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  permission_level: onlineTraining.permission_level ?? null,
+                  status: onlineTraining.status,
+                  is_public: onlineTraining.is_public,
+                  allow_comments: onlineTraining.allow_comments,
+                  rating_average: onlineTraining.rating_average,
+                  rating_count: onlineTraining.rating_count,
+                }
+              : onlineTraining,
+          );
         }
-      }
-
-      // Se não estava baixado offline, exibe a versão online recebida; se já estava, sincroniza permission_level
-      if (!wasDownloaded) {
+      } else {
         setTraining(onlineTraining);
         setSteps(onlineSteps);
-      } else {
-        setTraining((prev) =>
-          prev
-            ? {
-                ...prev,
-                permission_level: onlineTraining.permission_level ?? null,
-                status: onlineTraining.status,
-                is_public: onlineTraining.is_public,
-              }
-            : onlineTraining,
-        );
       }
 
       // 5. Progresso: carrega se usuário logado e acompanhamento ativo
@@ -640,17 +668,27 @@ export default function TrainingPlayerScreen() {
 
               <Text style={styles.trainingTitle}>{training.title}</Text>
 
-              {(training.rating_count ?? 0) > 0 && (
-                <View style={styles.overviewRatingRow}>
-                  <Ionicons name="star" size={16} color="#F59E0B" />
-                  <Text style={styles.overviewRatingScore}>
-                    {(training.rating_average ?? 0).toFixed(1)}
-                  </Text>
+              <View style={styles.overviewRatingRow}>
+                <RatingStars
+                  average={training.rating_average}
+                  count={training.rating_count}
+                  size={16}
+                />
+                {(training.rating_count ?? 0) > 0 ? (
+                  <>
+                    <Text style={styles.overviewRatingScore}>
+                      {(training.rating_average ?? 0).toFixed(1)}
+                    </Text>
+                    <Text style={styles.overviewRatingCount}>
+                      ({t('training.reviews.countLabel', { count: training.rating_count })})
+                    </Text>
+                  </>
+                ) : (
                   <Text style={styles.overviewRatingCount}>
-                    ({t('training.reviews.countLabel', { count: training.rating_count })})
+                    {t('training.reviews.noRatingsYet')}
                   </Text>
-                </View>
-              )}
+                )}
+              </View>
 
               {/* Barra de Progresso Geral */}
               <View style={styles.progressSection}>
@@ -1386,8 +1424,8 @@ const styles = StyleSheet.create({
     lineHeight: 26,
   },
   stepBody: {
-    minHeight: 200,
-    marginBottom: 24,
+    minHeight: 40,
+    marginBottom: 20,
   },
   attachmentsSection: {
     borderTopWidth: 1,

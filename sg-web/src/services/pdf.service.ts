@@ -18,6 +18,7 @@ import { sanitizeRichTextHtml } from '../utils/htmlSanitizer';
 import {
   findReferencedInlineMediaIds,
   INLINE_MEDIA_TOKEN_REGEX,
+  normalizeInlineMediaPlaceholders,
   resolveInlineMediaToken,
 } from '../utils/inlineMedia';
 import { getSavedInstanceInfo } from './serverConfig.service';
@@ -62,7 +63,13 @@ function formatDateTime(dateStr?: string): string {
 async function toPrintableSrc(uri: string): Promise<string> {
   if (!uri) return '';
   const resolved = await storageService.resolveMediaUrl(uri);
-  if (Platform.OS === 'web' || !resolved.startsWith('file://')) return resolved;
+  if (Platform.OS === 'web') {
+    if (resolved.startsWith('/') && typeof window !== 'undefined') {
+      return new URL(resolved, window.location.href).href;
+    }
+    return resolved;
+  }
+  if (!resolved.startsWith('file://')) return resolved;
   try {
     const base64 = await FileSystem.readAsStringAsync(resolved, {
       encoding: FileSystem.EncodingType.Base64,
@@ -799,21 +806,23 @@ interface StepPageChunk {
 }
 
 async function renderStepContentWithInlineMedia(step: TrainingStep): Promise<string> {
-  const safeHtml = sanitizeRichTextHtml(step.content || '');
+  const safeHtml = normalizeInlineMediaPlaceholders(sanitizeRichTextHtml(step.content || ''));
   if (!safeHtml) return '';
 
   const attachments = step.attachments || [];
-  const regex = new RegExp(INLINE_MEDIA_TOKEN_REGEX.source, 'gi');
-  const matches: { full: string; kind: string; index: number }[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(safeHtml)) !== null) {
-    matches.push({ full: m[0], kind: m[1] || 'image', index: Number(m[2]) });
-  }
-  if (matches.length === 0) return safeHtml;
+  const tokenOrWrappedParagraphRegex = new RegExp(
+    `(?:<p(?:\\s+[^>]*)?>\\s*)?${INLINE_MEDIA_TOKEN_REGEX.source}(?:\\s*<\\/p>)?`,
+    'gi',
+  );
 
-  let output = safeHtml;
-  for (const item of matches) {
-    const att = resolveInlineMediaToken(item.kind, item.index, attachments);
+  const chunks: string[] = [];
+  let lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokenOrWrappedParagraphRegex.exec(safeHtml)) !== null) {
+    chunks.push(safeHtml.slice(lastIndex, m.index));
+    const kind = m[1] || 'image';
+    const idx = Number(m[2]);
+    const att = resolveInlineMediaToken(kind, idx, attachments);
     let replacement = '';
     if (att?.file_type === 'image' && att.file_url) {
       const src = await toPrintableSrc(att.file_url);
@@ -823,9 +832,12 @@ async function renderStepContentWithInlineMedia(step: TrainingStep): Promise<str
     } else if (att?.file_type === 'video') {
       replacement = `<div class="inline-video-note">🎬 ${escapeHtml(att.file_name)}</div>`;
     }
-    output = output.replace(item.full, replacement);
+    chunks.push(replacement);
+    lastIndex = tokenOrWrappedParagraphRegex.lastIndex;
   }
-  return output;
+  if (lastIndex === 0) return safeHtml;
+  chunks.push(safeHtml.slice(lastIndex));
+  return chunks.join('');
 }
 
 // Renderiza a Página de Sumário / Índice (Página 2)
@@ -1005,11 +1017,17 @@ async function buildHtml(content: PdfContent): Promise<string> {
     .map((chunkItem) => buildStepPagesHtml(chunkItem, content, totalPages))
     .join('');
 
+  const webBaseTag =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? `<base href="${escapeHtml(window.location.origin)}/" />`
+      : '';
+
   return `<!DOCTYPE html>
     <html lang="pt-BR">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        ${webBaseTag}
         <title>${escapeHtml(content.training.title)}</title>
         <style>${PDF_STYLES}</style>
       </head>
@@ -1031,17 +1049,48 @@ function printOnWeb(html: string, title: string): Promise<void> {
     const iframe = document.createElement('iframe');
     iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
 
-    // O evento onload só dispara depois que todas as imagens carregaram
     iframe.onload = () => {
-      const originalTitle = document.title;
-      document.title = toFileName(title); // Sugere o nome do arquivo PDF
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      document.title = originalTitle;
-      setTimeout(() => {
-        iframe.remove();
-        resolve();
-      }, 500);
+      const doc = iframe.contentDocument;
+      const imgs = doc ? Array.from(doc.querySelectorAll('img')) : [];
+      const pending = imgs.filter((img) => !img.complete);
+
+      const triggerPrint = () => {
+        const originalTitle = document.title;
+        document.title = toFileName(title); // Sugere o nome do arquivo PDF
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        document.title = originalTitle;
+        setTimeout(() => {
+          iframe.remove();
+          resolve();
+        }, 500);
+      };
+
+      if (pending.length === 0) {
+        triggerPrint();
+        return;
+      }
+
+      let printed = false;
+      const runOnce = () => {
+        if (printed) return;
+        printed = true;
+        triggerPrint();
+      };
+
+      const timeoutId = setTimeout(runOnce, 4000);
+      Promise.all(
+        pending.map(
+          (img) =>
+            new Promise<void>((imgResolve) => {
+              img.addEventListener('load', () => imgResolve(), { once: true });
+              img.addEventListener('error', () => imgResolve(), { once: true });
+            }),
+        ),
+      ).then(() => {
+        clearTimeout(timeoutId);
+        runOnce();
+      });
     };
 
     iframe.srcdoc = html;

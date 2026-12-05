@@ -1,5 +1,5 @@
 import { sanitizeRichTextHtml } from './htmlSanitizer';
-import { INLINE_MEDIA_TOKEN_REGEX } from './inlineMedia';
+import { INLINE_MEDIA_TOKEN_REGEX, normalizeInlineMediaPlaceholders } from './inlineMedia';
 
 export type HeadingLevel = 'h1' | 'h2' | 'h3';
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
@@ -309,7 +309,7 @@ function splitBlockByInlineMedia(block: RichTextBlock): RichTextBlock[] {
  * colors, highlights, alignments, external/step links, and embedded media placeholders.
  */
 export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
-  const safeContent = sanitizeRichTextHtml(rawHtml || '');
+  const safeContent = normalizeInlineMediaPlaceholders(sanitizeRichTextHtml(rawHtml || ''));
   if (!safeContent) return [];
 
   if (!safeContent.includes('<') || !safeContent.includes('>')) {

@@ -3,7 +3,7 @@
 // Réplica aprimorada do MeusTreinamentos_Screen do Power Apps com gestão de status
 // ==============================================================================
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import {
   Alert,
   useWindowDimensions,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors } from '../../constants/colors';
@@ -113,18 +113,12 @@ export default function MyTrainingsScreen() {
     }
   }, [user, selectedStatus]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadMyTrainings();
-        void loadDownloadedStatus();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadMyTrainings]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadMyTrainings();
+      void loadDownloadedStatus();
+    }, [loadMyTrainings]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);

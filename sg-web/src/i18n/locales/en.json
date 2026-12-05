@@ -338,6 +338,7 @@
       "submit": "Submit Review",
       "savedSuccess": "Review saved successfully!",
       "empty": "No public reviews yet.",
+      "noRatingsYet": "No ratings yet",
       "you": "You"
     }
   },

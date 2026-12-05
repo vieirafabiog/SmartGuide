@@ -162,6 +162,24 @@ export function createDrizzleAttachmentsRepository(db: Database): AttachmentsRep
     };
   }
 
+  async function touchParentTrainingByStepId(
+    stepId: string,
+    executor: Pick<Database, 'select' | 'update'> = db,
+  ): Promise<void> {
+    const stepRows = await executor
+      .select({ trainingId: trainingSteps.trainingId })
+      .from(trainingSteps)
+      .where(eq(trainingSteps.id, stepId))
+      .limit(1);
+    const parentTrainingId = stepRows[0]?.trainingId;
+    if (parentTrainingId) {
+      await executor
+        .update(trainings)
+        .set({ updatedAt: new Date() })
+        .where(eq(trainings.id, parentTrainingId));
+    }
+  }
+
   async function listByStep(stepId: string): Promise<AttachmentRecord[]> {
     return db
       .select()
@@ -252,6 +270,7 @@ export function createDrizzleAttachmentsRepository(db: Database): AttachmentsRep
       if (!created) {
         throw new Error('Failed to create step attachment');
       }
+      await touchParentTrainingByStepId(input.stepId);
       return created;
     },
 
@@ -262,20 +281,28 @@ export function createDrizzleAttachmentsRepository(db: Database): AttachmentsRep
         .where(eq(stepAttachments.id, attachmentId))
         .returning();
 
-      return updated[0] ?? null;
+      const row = updated[0] ?? null;
+      if (row) {
+        await touchParentTrainingByStepId(row.stepId);
+      }
+      return row;
     },
 
     async deleteAttachment(attachmentId) {
       const deleted = await db
         .delete(stepAttachments)
         .where(eq(stepAttachments.id, attachmentId))
-        .returning({ storageKey: stepAttachments.storageKey });
+        .returning({
+          storageKey: stepAttachments.storageKey,
+          stepId: stepAttachments.stepId,
+        });
 
       const row = deleted[0];
       if (!row) {
         return { deleted: false, storageKey: null };
       }
 
+      await touchParentTrainingByStepId(row.stepId);
       return { deleted: true, storageKey: row.storageKey };
     },
 
@@ -335,6 +362,8 @@ export function createDrizzleAttachmentsRepository(db: Database): AttachmentsRep
               ),
             );
         }
+
+        await touchParentTrainingByStepId(stepId, tx);
 
         return true;
       });

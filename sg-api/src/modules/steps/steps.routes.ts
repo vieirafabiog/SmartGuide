@@ -246,6 +246,7 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
               )[0]?.maxOrder ?? -1,
             ) + 1;
 
+      const now = new Date();
       const inserted = await db
         .insert(trainingSteps)
         .values({
@@ -261,6 +262,11 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
         throw new Error('Failed to create training step');
       }
 
+      await db
+        .update(trainings)
+        .set({ updatedAt: now })
+        .where(eq(trainings.id, input.trainingId));
+
       return {
         id: created.id,
         trainingId: created.trainingId,
@@ -274,17 +280,23 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
     },
 
     async updateStep(stepId, patch) {
+      const now = new Date();
       const updated = await db
         .update(trainingSteps)
         .set({
           ...patch,
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(eq(trainingSteps.id, stepId))
         .returning();
 
       const row = updated[0];
       if (!row) return null;
+
+      await db
+        .update(trainings)
+        .set({ updatedAt: now })
+        .where(eq(trainings.id, row.trainingId));
 
       const attMap = await loadAttachmentsForSteps([row.id]);
       return {
@@ -309,11 +321,20 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
         const deletedRows = await tx
           .delete(trainingSteps)
           .where(eq(trainingSteps.id, stepId))
-          .returning({ id: trainingSteps.id });
+          .returning({
+            id: trainingSteps.id,
+            trainingId: trainingSteps.trainingId,
+          });
 
-        if (!deletedRows[0]) {
+        const deletedRow = deletedRows[0];
+        if (!deletedRow) {
           return { deleted: false, attachmentStorageKeys: [] };
         }
+
+        await tx
+          .update(trainings)
+          .set({ updatedAt: new Date() })
+          .where(eq(trainings.id, deletedRow.trainingId));
 
         return {
           deleted: true,
@@ -367,6 +388,11 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
               ),
             );
         }
+
+        await tx
+          .update(trainings)
+          .set({ updatedAt: now })
+          .where(eq(trainings.id, trainingId));
 
         return true;
       });

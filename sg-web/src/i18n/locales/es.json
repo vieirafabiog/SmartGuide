@@ -338,6 +338,7 @@
       "submit": "Enviar Evaluación",
       "savedSuccess": "¡Evaluación guardada correctamente!",
       "empty": "Aún no hay evaluaciones públicas.",
+      "noRatingsYet": "Sin evaluaciones",
       "you": "Tú"
     }
   },

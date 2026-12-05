@@ -2,6 +2,26 @@ import type { StepAttachment } from '../types/database';
 
 export const INLINE_MEDIA_TOKEN_REGEX = /\{\{\s*(image|img|video|media|midia)\s*([0-9]+)\s*\}\}/gi;
 
+const RAW_PLACEHOLDER_BRACES_REGEX = /\{\{([\s\S]{1,160}?)\}\}/g;
+
+/**
+ * Normalizes HTML entities (`&nbsp;`) and accidental formatting tags inside
+ * `{{ image1 }}` placeholders so rich-text and PDF parsers always detect them.
+ */
+export function normalizeInlineMediaPlaceholders(input: string): string {
+  if (!input || !input.includes('{{')) return input;
+  return input.replace(RAW_PLACEHOLDER_BRACES_REGEX, (full, inner: string) => {
+    const plain = inner
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\u00a0/g, ' ')
+      .trim();
+    const match = /^(image|img|video|media|midia)\s*([0-9]+)$/i.exec(plain);
+    if (!match) return full;
+    return `{{ ${match[1]!.toLowerCase()}${match[2]} }}`;
+  });
+}
+
 export interface InlineMediaCatalogEntry {
   attachment: StepAttachment;
   token: string;
@@ -69,9 +89,10 @@ export function findReferencedInlineMediaIds(
   const referenced = new Set<string>();
   if (!content || attachments.length === 0) return referenced;
 
+  const normalized = normalizeInlineMediaPlaceholders(content);
   const regex = new RegExp(INLINE_MEDIA_TOKEN_REGEX.source, 'gi');
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(content)) !== null) {
+  while ((match = regex.exec(normalized)) !== null) {
     const kind = match[1] || '';
     const idx = Number(match[2]);
     const resolved = resolveInlineMediaToken(kind, idx, attachments);

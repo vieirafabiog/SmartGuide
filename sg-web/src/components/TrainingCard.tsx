@@ -8,6 +8,7 @@ import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors } from '../constants/colors';
+import { RatingStars } from './RatingStars';
 import { Training } from '../types/database';
 
 interface TrainingCardProps {
@@ -28,6 +29,8 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
   const { t } = useTranslation();
   const progress = training.user_progress ?? 0;
   const isCompleted = progress >= 100;
+  const ratingCount = training.rating_count ?? 0;
+  const ratingAverage = training.rating_average ?? 0;
 
   return (
     <View style={styles.card}>
@@ -90,16 +93,18 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
           {training.title}
         </Text>
 
-        {/* Média de Avaliação (Estrelas) */}
-        {(training.rating_count ?? 0) > 0 && (
-          <View style={styles.ratingRow}>
-            <Ionicons name="star" size={13} color="#F59E0B" />
-            <Text style={styles.ratingScore}>
-              {(training.rating_average ?? 0).toFixed(1)}
-            </Text>
-            <Text style={styles.ratingCount}>({training.rating_count})</Text>
-          </View>
-        )}
+        {/* Média de Avaliação (5 Estrelas) */}
+        <View style={styles.ratingRow}>
+          <RatingStars average={ratingAverage} count={ratingCount} size={13} />
+          {ratingCount > 0 ? (
+            <>
+              <Text style={styles.ratingScore}>{ratingAverage.toFixed(1)}</Text>
+              <Text style={styles.ratingCount}>({ratingCount})</Text>
+            </>
+          ) : (
+            <Text style={styles.ratingEmpty}>{t('training.reviews.noRatingsYet')}</Text>
+          )}
+        </View>
 
         {/* Barra de Progresso */}
         <View style={styles.progressContainer}>
@@ -247,7 +252,7 @@ const styles = StyleSheet.create({
   ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     marginBottom: 8,
   },
   ratingScore: {
@@ -259,6 +264,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: colors.textSecondary,
     fontWeight: '600',
+  },
+  ratingEmpty: {
+    fontSize: 11,
+    color: colors.textMuted,
+    fontWeight: '500',
   },
   progressContainer: {
     marginBottom: 12,
