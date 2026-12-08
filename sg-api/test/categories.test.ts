@@ -191,6 +191,11 @@ describe('Instance info, settings & Categories CRUD routes', () => {
       authProviders: { emailPassword: true, google: true, microsoft: false },
       licenseConfigured: true,
       licenseKeyHint: 'sg_lic_s...3210',
+      uploadLimits: {
+        maxImageMb: 10,
+        maxVideoMb: 150,
+        maxDocumentMb: 25,
+      },
     });
     expect(JSON.stringify(body)).not.toContain('sg_lic_secret_token_9876543210');
     expect(buildLicenseKeyHint(undefined)).toBeNull();

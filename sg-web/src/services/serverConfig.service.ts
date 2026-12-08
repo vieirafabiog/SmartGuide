@@ -1,14 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { checkMobileLicenseAccess } from '@/licensing/licenseGate';
-import type { InstanceInfo } from '@/types/database';
+import type { InstanceInfo, UploadLimits } from '@/types/database';
 
 const STORAGE_KEY_SERVER_URL = '@sg/server_url';
 const STORAGE_KEY_INSTANCE_INFO = '@sg/instance_info';
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 10_000;
 
+export const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
+  maxImageMb: 10,
+  maxVideoMb: 150,
+  maxDocumentMb: 25,
+};
+
 let cachedServerUrl: string | null = null;
 let cachedInstanceInfo: InstanceInfo | null = null;
+let inFlightUploadLimitsPromise: Promise<UploadLimits> | null = null;
 
 export class ServerConfigError extends Error {
   readonly code:
@@ -217,11 +224,59 @@ export async function getSavedInstanceInfo(): Promise<InstanceInfo | null> {
 }
 
 /**
+ * Returns the server's configured media upload limits (`STORAGE_MAX_*_MB`),
+ * fetching `/api/v1/instance/info` when not yet cached and falling back to defaults.
+ */
+export async function getServerUploadLimits(forceRefresh = false): Promise<UploadLimits> {
+  if (!forceRefresh && cachedInstanceInfo?.uploadLimits) {
+    return cachedInstanceInfo.uploadLimits;
+  }
+
+  if (inFlightUploadLimitsPromise && !forceRefresh) {
+    return inFlightUploadLimitsPromise;
+  }
+
+  inFlightUploadLimitsPromise = (async () => {
+    try {
+      if (!forceRefresh && Platform.OS !== 'web') {
+        const saved = await getSavedInstanceInfo();
+        if (saved?.uploadLimits) {
+          return saved.uploadLimits;
+        }
+      }
+
+      const baseUrl = await getApiBaseUrl();
+      if (Platform.OS === 'web' || baseUrl) {
+        const info = await discoverInstanceInfo(baseUrl);
+        cachedInstanceInfo = info;
+        if (Platform.OS !== 'web' && baseUrl) {
+          await AsyncStorage.setItem(STORAGE_KEY_INSTANCE_INFO, JSON.stringify(info)).catch(
+            () => undefined,
+          );
+        }
+        if (info.uploadLimits) {
+          return info.uploadLimits;
+        }
+      }
+    } catch {
+      // Fallback gracefully to cached limits or defaults if discovery fails
+    }
+
+    return cachedInstanceInfo?.uploadLimits ?? DEFAULT_UPLOAD_LIMITS;
+  })().finally(() => {
+    inFlightUploadLimitsPromise = null;
+  });
+
+  return inFlightUploadLimitsPromise;
+}
+
+/**
  * Clears saved BYOS server configuration and cached instance metadata.
  */
 export async function clearServerConfig(): Promise<void> {
   cachedServerUrl = null;
   cachedInstanceInfo = null;
+  inFlightUploadLimitsPromise = null;
   await AsyncStorage.multiRemove([STORAGE_KEY_SERVER_URL, STORAGE_KEY_INSTANCE_INFO]);
 }
 

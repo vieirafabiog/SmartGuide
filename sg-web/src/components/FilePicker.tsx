@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,12 +11,15 @@ import {
   View,
 } from 'react-native';
 import { colors } from '../constants/colors';
+import { getServerUploadLimits } from '../services/serverConfig.service';
 import type { NativeUploadFile } from '../services/storage.service';
+import type { UploadLimits } from '../types/database';
 import {
   ALLOWED_DOCUMENT_EXTENSIONS,
   ALLOWED_IMAGE_EXTENSIONS,
   ALLOWED_VIDEO_EXTENSIONS,
   validateMediaFile,
+  validateMediaSize,
 } from '../utils/mediaCompressor';
 
 export type PickedFileItem = File | NativeUploadFile;
@@ -37,6 +40,14 @@ function getExtension(fileName: string): string {
   return idx !== -1 ? lower.slice(idx) : '';
 }
 
+function showPickerAlert(title: string, message: string): void {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+    window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  Alert.alert(title, message);
+}
+
 export const FilePicker: React.FC<FilePickerProps> = ({
   onFilesSelected,
   accept = 'image/*,video/*',
@@ -47,6 +58,19 @@ export const FilePicker: React.FC<FilePickerProps> = ({
   iconName = 'cloud-upload-outline',
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadLimitsRef = useRef<UploadLimits | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getServerUploadLimits().then((limits) => {
+      if (!cancelled) {
+        uploadLimitsRef.current = limits;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const allowedCategory: 'image' | 'video' | 'any' | 'media_and_docs' =
     accept === 'image/*'
@@ -84,6 +108,9 @@ export const FilePicker: React.FC<FilePickerProps> = ({
       return;
     }
 
+    const limits = uploadLimitsRef.current ?? (await getServerUploadLimits());
+    uploadLimitsRef.current = limits;
+
     const selected: NativeUploadFile[] = [];
     for (const asset of result.assets) {
       const isVideo = asset.type === 'video';
@@ -99,8 +126,21 @@ export const FilePicker: React.FC<FilePickerProps> = ({
         !ALLOWED_IMAGE_EXTENSIONS.includes(ext) &&
         !ALLOWED_VIDEO_EXTENSIONS.includes(ext)
       ) {
-        Alert.alert('Arquivo não suportado', `O arquivo "${fileName}" não é permitido.`);
+        showPickerAlert('Arquivo não suportado', `O arquivo "${fileName}" não é permitido.`);
         continue;
+      }
+
+      if (typeof asset.fileSize === 'number') {
+        const sizeError = validateMediaSize(
+          asset.fileSize,
+          isVideo ? 'video' : 'image',
+          fileName,
+          limits,
+        );
+        if (sizeError) {
+          showPickerAlert('Arquivo inválido', sizeError);
+          continue;
+        }
       }
 
       selected.push({
@@ -123,15 +163,23 @@ export const FilePicker: React.FC<FilePickerProps> = ({
     void handleNativePick();
   };
 
-  const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = event.target?.files;
     if (!fileList || fileList.length === 0) return;
 
+    const files = Array.from(fileList);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+
+    const limits = uploadLimitsRef.current ?? (await getServerUploadLimits());
+    uploadLimitsRef.current = limits;
+
     const validFiles: File[] = [];
-    for (const file of Array.from(fileList)) {
-      const validation = validateMediaFile(file, file.name, allowedCategory);
+    for (const file of files) {
+      const validation = validateMediaFile(file, file.name, allowedCategory, limits);
       if (!validation.valid) {
-        Alert.alert('Arquivo inválido', validation.error || 'Arquivo não suportado.');
+        showPickerAlert('Arquivo inválido', validation.error || 'Arquivo não suportado.');
         continue;
       }
       validFiles.push(file);
@@ -139,10 +187,6 @@ export const FilePicker: React.FC<FilePickerProps> = ({
 
     if (validFiles.length > 0) {
       onFilesSelected(validFiles);
-    }
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
     }
   };
 

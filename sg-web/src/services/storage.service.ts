@@ -51,7 +51,7 @@ export const storageService = {
     return apiClient.uploadFormData<UploadedMediaResult>(
       `/api/v1/media/upload?${params.toString()}`,
       formData,
-      { timeoutMs: 120_000 },
+      { timeoutMs: 900_000 },
     );
   },
 

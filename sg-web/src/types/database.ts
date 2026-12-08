@@ -14,6 +14,12 @@ export type PermissionLevel = 'owner' | 'editor' | 'viewer';
 
 export type ApiKeyScope = 'users:read' | 'users:write' | 'trainings:read';
 
+export interface UploadLimits {
+  maxImageMb: number;
+  maxVideoMb: number;
+  maxDocumentMb: number;
+}
+
 export interface InstanceInfo {
   instanceUuid: string;
   name: string;
@@ -27,6 +33,7 @@ export interface InstanceInfo {
   allowPublicSignup: boolean;
   licenseConfigured: boolean;
   licenseKeyHint: string | null;
+  uploadLimits?: UploadLimits;
 }
 
 export interface ApiKeySummary {

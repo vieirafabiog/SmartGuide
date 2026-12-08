@@ -96,7 +96,13 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   });
 
   const maxUploadBytes =
-    Math.max(env.STORAGE_MAX_IMAGE_MB, env.STORAGE_MAX_VIDEO_MB) * 1024 * 1024;
+    Math.max(
+      env.STORAGE_MAX_IMAGE_MB,
+      env.STORAGE_MAX_VIDEO_MB,
+      env.STORAGE_MAX_DOCUMENT_MB,
+    ) *
+    1024 *
+    1024;
   await app.register(multipart, {
     limits: {
       fileSize: maxUploadBytes,

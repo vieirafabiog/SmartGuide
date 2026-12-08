@@ -75,6 +75,11 @@ export function registerInstanceRoutes(
       authProviders: getEnabledAuthProviders(deps.env),
       licenseConfigured: Boolean(deps.env.SG_LICENSE_KEY),
       licenseKeyHint: buildLicenseKeyHint(deps.env.SG_LICENSE_KEY),
+      uploadLimits: {
+        maxImageMb: deps.env.STORAGE_MAX_IMAGE_MB,
+        maxVideoMb: deps.env.STORAGE_MAX_VIDEO_MB,
+        maxDocumentMb: deps.env.STORAGE_MAX_DOCUMENT_MB,
+      },
     });
   });
 

@@ -4,6 +4,8 @@
 // e valida estritamente formatos de imagem e vídeo permitidos no treinamento.
 // ==============================================================================
 
+import type { UploadLimits } from '../types/database';
+
 export const ALLOWED_IMAGE_EXTENSIONS = [
   '.jpg',
   '.jpeg',
@@ -50,6 +52,46 @@ export interface MediaValidationResult {
   error?: string;
 }
 
+const DEFAULT_MAX_IMAGE_MB = 10;
+const DEFAULT_MAX_VIDEO_MB = 150;
+const DEFAULT_MAX_DOC_MB = 25;
+
+/**
+ * Validates file byte size against the configured limits for each attachment type.
+ */
+export function validateMediaSize(
+  fileSize: number,
+  fileType: 'image' | 'video' | 'document',
+  fileName: string,
+  limits?: Partial<UploadLimits>,
+): string | null {
+  if (!Number.isFinite(fileSize) || fileSize <= 0) return null;
+
+  const sizeMB = (fileSize / (1024 * 1024)).toFixed(1);
+
+  if (fileType === 'video') {
+    const maxVideoMb = limits?.maxVideoMb ?? DEFAULT_MAX_VIDEO_MB;
+    if (fileSize > maxVideoMb * 1024 * 1024) {
+      return `O vídeo "${fileName}" possui ${sizeMB} MB. O limite máximo permitido para vídeos é de ${maxVideoMb} MB.`;
+    }
+    return null;
+  }
+
+  if (fileType === 'document') {
+    const maxDocumentMb = limits?.maxDocumentMb ?? DEFAULT_MAX_DOC_MB;
+    if (fileSize > maxDocumentMb * 1024 * 1024) {
+      return `O documento "${fileName}" possui ${sizeMB} MB. O limite máximo permitido é de ${maxDocumentMb} MB.`;
+    }
+    return null;
+  }
+
+  const maxImageMb = limits?.maxImageMb ?? DEFAULT_MAX_IMAGE_MB;
+  if (fileSize > maxImageMb * 1024 * 1024) {
+    return `A imagem "${fileName}" possui ${sizeMB} MB. O limite máximo permitido é de ${maxImageMb} MB.`;
+  }
+  return null;
+}
+
 /**
  * Valida arquivos permitidos (imagens, vídeos e documentos seguros como PDF/Office/TXT/CSV).
  * Rejeita SVG, HTML, scripts e executáveis.
@@ -57,7 +99,8 @@ export interface MediaValidationResult {
 export function validateMediaFile(
   file: File | Blob,
   fileName: string,
-  allowedCategory: 'image' | 'video' | 'any' | 'media_and_docs' = 'any'
+  allowedCategory: 'image' | 'video' | 'any' | 'media_and_docs' = 'any',
+  limits?: Partial<UploadLimits>,
 ): MediaValidationResult {
   const mime = (file.type || '').toLowerCase();
   const lowerName = fileName.toLowerCase();
@@ -83,7 +126,8 @@ export function validateMediaFile(
   const isDocumentExt = ALLOWED_DOCUMENT_EXTENSIONS.includes(ext);
   const isDocument = isDocumentExt || ALLOWED_DOCUMENT_MIMES.includes(mime);
 
-  // Validação restrita para capa (apenas imagem)
+  let detectedType: 'image' | 'video' | 'document' | null = null;
+
   if (allowedCategory === 'image') {
     if (!isImage) {
       return {
@@ -92,11 +136,8 @@ export function validateMediaFile(
         error: `O arquivo "${fileName}" não é uma imagem válida. Apenas formatos como JPG, PNG, WEBP ou GIF são aceitos para a capa do treinamento.`,
       };
     }
-    return { valid: true, fileType: 'image' };
-  }
-
-  // Validação restrita para vídeo
-  if (allowedCategory === 'video') {
+    detectedType = 'image';
+  } else if (allowedCategory === 'video') {
     if (!isVideo) {
       return {
         valid: false,
@@ -104,56 +145,33 @@ export function validateMediaFile(
         error: `O arquivo "${fileName}" não é um vídeo válido. Apenas formatos como MP4, WEBM ou MOV são aceitos.`,
       };
     }
-    return { valid: true, fileType: 'video' };
+    detectedType = 'video';
+  } else {
+    const allowDocs = allowedCategory === 'media_and_docs';
+    if (!isImage && !isVideo && (!allowDocs || !isDocument)) {
+      return {
+        valid: false,
+        fileType: null,
+        error: allowDocs
+          ? `O arquivo "${fileName}" não é suportado. Formatos aceitos: imagens, vídeos, PDF, DOCX, XLSX, PPTX, TXT e CSV.`
+          : `O arquivo "${fileName}" não é suportado. Apenas imagens (JPG, PNG, WEBP) e vídeos (MP4, WEBM, MOV) são permitidos.`,
+      };
+    }
+    detectedType = isImage ? 'image' : isVideo ? 'video' : 'document';
   }
 
-  const allowDocs = allowedCategory === 'media_and_docs';
-  if (!isImage && !isVideo && (!allowDocs || !isDocument)) {
+  const sizeError = validateMediaSize(file.size, detectedType, fileName, limits);
+  if (sizeError) {
     return {
       valid: false,
-      fileType: null,
-      error: allowDocs
-        ? `O arquivo "${fileName}" não é suportado. Formatos aceitos: imagens, vídeos, PDF, DOCX, XLSX, PPTX, TXT e CSV.`
-        : `O arquivo "${fileName}" não é suportado. Apenas imagens (JPG, PNG, WEBP) e vídeos (MP4, WEBM, MOV) são permitidos.`,
-    };
-  }
-
-  // Limite de segurança para vídeos (50 MB)
-  const MAX_VIDEO_SIZE = 50 * 1024 * 1024;
-  if (isVideo && file.size > MAX_VIDEO_SIZE) {
-    const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-    return {
-      valid: false,
-      fileType: 'video',
-      error: `O vídeo "${fileName}" possui ${sizeMB} MB. O limite máximo permitido para vídeos é de 50 MB.`,
-    };
-  }
-
-  // Limite de segurança para documentos (25 MB)
-  const MAX_DOC_SIZE = 25 * 1024 * 1024;
-  if (allowDocs && isDocument && !isImage && !isVideo && file.size > MAX_DOC_SIZE) {
-    const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-    return {
-      valid: false,
-      fileType: 'document',
-      error: `O documento "${fileName}" possui ${sizeMB} MB. O limite máximo permitido é de 25 MB.`,
-    };
-  }
-
-  // Limite de segurança para imagens brutas pré-compressão (25 MB)
-  const MAX_IMAGE_SIZE = 25 * 1024 * 1024;
-  if (isImage && file.size > MAX_IMAGE_SIZE) {
-    const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-    return {
-      valid: false,
-      fileType: 'image',
-      error: `A imagem "${fileName}" possui ${sizeMB} MB. O limite máximo permitido é de 25 MB.`,
+      fileType: detectedType,
+      error: sizeError,
     };
   }
 
   return {
     valid: true,
-    fileType: isImage ? 'image' : isVideo ? 'video' : 'document',
+    fileType: detectedType,
   };
 }
 
