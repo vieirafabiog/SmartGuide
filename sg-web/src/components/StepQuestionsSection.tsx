@@ -35,8 +35,9 @@ export const StepQuestionsSection: React.FC<StepQuestionsSectionProps> = ({ step
     try {
       const res = await questionsService.listByStep(stepId);
       setQuestions(res.questions);
-    } catch {
+    } catch (err) {
       setQuestions([]);
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setLoading(false);
     }

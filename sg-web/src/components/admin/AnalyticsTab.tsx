@@ -13,6 +13,8 @@ import {
   type AnalyticsOverviewResponse,
   type EmployeeDossierResponse,
 } from '../../services/lms.service';
+import { translateApiError } from '../../i18n/errorMapper';
+import { showAlert } from '../../utils/dialog';
 import {
   AsyncCombobox,
   fetchGroupOptions,
@@ -26,6 +28,7 @@ import {
   PageHeader,
   SectionCard,
   StatusPill,
+  SurfaceCard,
   type DataTableColumn,
 } from '../ui/CoreUI';
 
@@ -40,6 +43,7 @@ export function AnalyticsTab() {
   const [days, setDays] = useState<number>(30);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [dossierUserId, setDossierUserId] = useState<string | null>(null);
@@ -49,11 +53,12 @@ export function AnalyticsTab() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const overviewRes = await lmsService.getAnalyticsOverview({ days, groupId });
       setData(overviewRes);
-    } catch {
-      // ignore
+    } catch (err) {
+      setLoadError(translateApiError(err));
     } finally {
       setLoading(false);
     }
@@ -71,6 +76,10 @@ export function AnalyticsTab() {
     try {
       const res = await lmsService.getUserDossier(userId);
       setDossier(res);
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
+      setDossierMode(false);
+      setDossierUserId(null);
     } finally {
       setLoadingDossier(false);
     }
@@ -201,6 +210,15 @@ export function AnalyticsTab() {
           </>
         )}
       </View>
+    );
+  }
+
+  if (loadError && !data) {
+    return (
+      <SurfaceCard style={{ alignItems: 'center', paddingVertical: 32, gap: 10 }}>
+        <Text style={{ color: theme.dangerText, fontSize: 13.5 }}>{loadError}</Text>
+        <CoreButton label={t('common.retry')} size="sm" variant="primary" onPress={() => void load()} />
+      </SurfaceCard>
     );
   }
 

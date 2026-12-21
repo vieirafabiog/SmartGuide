@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { apiClient, getApiAuthToken } from './apiClient';
+import { apiClient, ApiError, getApiAuthToken } from './apiClient';
 import { getApiBaseUrl } from './serverConfig.service';
 
 export interface LearningPathItem {
@@ -248,6 +248,18 @@ export const lmsService = {
   async createWebhook(payload: { name: string; url: string; events: string[] }) {
     return apiClient.post<{ webhook: WebhookItem }>('/api/v1/webhooks', payload);
   },
+  async updateWebhook(
+    id: string,
+    payload: { name?: string; url?: string; events?: string[]; isActive?: boolean },
+  ) {
+    return apiClient.patch<{ webhook: WebhookItem }>(`/api/v1/webhooks/${id}`, payload);
+  },
+  async testWebhook(id: string) {
+    return apiClient.post<{ ok: boolean; statusCode: number; message: string }>(
+      `/api/v1/webhooks/${id}/test`,
+      {},
+    );
+  },
   async deleteWebhook(id: string) {
     await apiClient.delete(`/api/v1/webhooks/${id}`);
   },
@@ -262,7 +274,7 @@ export const lmsService = {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new ApiError(res.status, `HTTP ${res.status}`, 'EXPORT_FAILED');
     }
     const blob = await res.blob();
     const disp = res.headers.get('content-disposition') || '';
@@ -278,6 +290,16 @@ export const lmsService = {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+    } else {
+      const FileSystem = await import('expo-file-system/legacy');
+      const Sharing = await import('expo-sharing');
+      const targetUri = `${FileSystem.cacheDirectory ?? ''}${fileName}`;
+      await FileSystem.downloadAsync(`${baseUrl}/api/v1/trainings/${trainingId}/export-sg`, targetUri, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(targetUri, { mimeType: 'application/zip' });
+      }
     }
   },
 
@@ -309,7 +331,11 @@ export const lmsService = {
       // ignore
     }
     if (!res.ok) {
-      throw new Error(parsed?.message || `HTTP ${res.status}`);
+      throw new ApiError(
+        res.status,
+        parsed?.message || `HTTP ${res.status}`,
+        parsed?.errorCode || 'IMPORT_FAILED',
+      );
     }
     return parsed;
   },

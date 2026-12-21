@@ -37,11 +37,13 @@ export function buildCertificateHtml(
 ): string {
   const tpl = cert.templateSnapshot ?? {};
   const layout = tpl.layout ?? 'executive';
-  const primary = tpl.primaryColor || '#D97706';
-  const secondary = tpl.secondaryColor || '#0F172A';
-  const accent = tpl.accentColor || '#F59E0B';
-  const bg = tpl.backgroundColor || '#FFFFFF';
-  const textColor = tpl.textColor || '#111C2A';
+  const safeHex = (val: string | undefined, fallback: string) =>
+    val && /^#[0-9a-fA-F]{3,8}$/.test(val.trim()) ? val.trim() : fallback;
+  const primary = safeHex(tpl.primaryColor, '#D97706');
+  const secondary = safeHex(tpl.secondaryColor, '#0F172A');
+  const accent = safeHex(tpl.accentColor, '#F59E0B');
+  const bg = safeHex(tpl.backgroundColor, '#FFFFFF');
+  const textColor = safeHex(tpl.textColor, '#111C2A');
   const borderStyle = tpl.borderStyle || 'double';
 
   const titleText = tpl.titleText || 'Certificado de Conclusão';
@@ -411,7 +413,27 @@ export const certificatePdfService = {
           w.focus();
           w.print();
         }, 350);
+        return;
       }
+      // Fallback when browser popup blocker blocks window.open
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.srcdoc = html;
+      document.body.appendChild(iframe);
+      iframe.onload = () => {
+        setTimeout(() => {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 1500);
+        }, 250);
+      };
       return;
     }
 

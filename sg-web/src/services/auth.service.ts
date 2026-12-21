@@ -32,7 +32,7 @@ interface MobileExchangeResponse {
 }
 
 function normalizeRole(role: string | undefined): UserRole {
-  if (role === 'admin' || role === 'creator' || role === 'user') {
+  if (role === 'admin' || role === 'manager' || role === 'creator' || role === 'user') {
     return role;
   }
   return 'user';
@@ -195,8 +195,9 @@ export const authService = {
         );
         if (data?.url && typeof window !== 'undefined') {
           window.location.assign(data.url);
+          return { profile: null, error: null };
         }
-        return { profile: null, error: null };
+        return { profile: null, error: 'OAUTH_START_FAILED' };
       }
 
       const redirectUri = Linking.createURL('auth-callback');

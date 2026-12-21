@@ -438,7 +438,11 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           title="Código inline"
           onPress={() => {
             const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
-            insertHtmlAtCursor(`<code>${(sel || 'código').replace(/</g, '&lt;')}</code>`);
+            const safe = (sel || 'código')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+            insertHtmlAtCursor(`<code>${safe}</code>`);
           }}
         />
         <ToolBtn
@@ -847,6 +851,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               line-height: 1.65;
               color: ${colors.textPrimary};
             }
+            .sg-word-editor:empty::before { content: attr(data-placeholder); color: ${colors.textMuted}; pointer-events: none; }
             .sg-word-editor h1 { font-size: 24px; font-weight: 700; margin: 12px 0 6px; }
             .sg-word-editor h2 { font-size: 20px; font-weight: 700; margin: 10px 0 6px; }
             .sg-word-editor h3 { font-size: 17px; font-weight: 700; color: ${colors.primary}; margin: 8px 0 4px; }

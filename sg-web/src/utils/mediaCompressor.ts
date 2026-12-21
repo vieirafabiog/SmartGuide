@@ -222,13 +222,15 @@ export async function compressImage(
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
 
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Falha ao decodificar os pixels da imagem'));
-      img.src = objectUrl;
-    });
-
-    URL.revokeObjectURL(objectUrl);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Falha ao decodificar os pixels da imagem'));
+        img.src = objectUrl;
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
 
     let { width, height } = img;
     if (width === 0 || height === 0) {

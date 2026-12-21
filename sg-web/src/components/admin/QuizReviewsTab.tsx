@@ -149,7 +149,11 @@ export function QuizReviewsTab() {
               <CoreField label={t('quizReviews.pointsLabel', { max: ans.maxPoints })}>
                 <CoreInput
                   value={pointsMap[ans.questionId] ?? '0'}
-                  onChangeText={(v) => setPointsMap((prev) => ({ ...prev, [ans.questionId]: v }))}
+                  onChangeText={(v) => {
+                    const num = Number(v);
+                    const safe = v === '' ? '' : String(Math.min(ans.maxPoints, Math.max(0, Number.isNaN(num) ? 0 : num)));
+                    setPointsMap((prev) => ({ ...prev, [ans.questionId]: safe }));
+                  }}
                   keyboardType="numeric"
                 />
               </CoreField>

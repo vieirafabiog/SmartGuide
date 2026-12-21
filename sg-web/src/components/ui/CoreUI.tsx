@@ -215,7 +215,7 @@ export function CoreButton({
     danger: {
       bg: theme.dangerBg,
       border: theme.dangerBorder,
-      text: theme.danger,
+      text: theme.dangerText,
     },
   }[variant];
 
@@ -472,8 +472,12 @@ export function CoreModal({
   const { theme } = useTheme();
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <View style={[styles.modalBackdrop, { backgroundColor: theme.bgBackdrop }]}>
-        <View
+      <Pressable
+        onPress={onClose}
+        style={[styles.modalBackdrop, { backgroundColor: theme.bgBackdrop }]}
+      >
+        <Pressable
+          onPress={(e) => e.stopPropagation()}
           style={[
             styles.modalDialog,
             {
@@ -497,8 +501,8 @@ export function CoreModal({
               {footer}
             </View>
           ) : null}
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }

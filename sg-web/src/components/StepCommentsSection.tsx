@@ -201,7 +201,7 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
                   <View style={styles.commentActionsRow}>
                     {comment.is_private && (
                       <View style={styles.privateBadge}>
-                        <Ionicons name="eye-off-outline" size={12} color="#9A3412" />
+                        <Ionicons name="eye-off-outline" size={12} color={colors.warnText} />
                         <Text style={styles.privateBadgeText}>
                           {t('training.comments.privateBadge')}
                         </Text>
@@ -246,7 +246,7 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
                             <View style={styles.commentActionsRow}>
                               {reply.is_private && (
                                 <View style={styles.privateBadge}>
-                                  <Ionicons name="eye-off-outline" size={11} color="#9A3412" />
+                                  <Ionicons name="eye-off-outline" size={11} color={colors.warnText} />
                                   <Text style={styles.privateBadgeText}>
                                     {t('training.comments.privateBadge')}
                                   </Text>

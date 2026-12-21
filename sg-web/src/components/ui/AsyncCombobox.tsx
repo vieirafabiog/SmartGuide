@@ -168,10 +168,14 @@ export function AsyncCombobox(props: AsyncComboboxProps) {
   // Hydrate missing labels if a value is pre-selected without initialOptions
   const selectedIds =
     props.mode === 'single' ? (props.value ? [props.value] : []) : props.value;
+  const hydratedAttemptedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    const missing = selectedIds.some((id) => !knownOptions[id]);
-    if (!missing || selectedIds.length === 0) return;
+    const missing = selectedIds.filter(
+      (id) => !knownOptions[id] && !hydratedAttemptedRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    for (const id of missing) hydratedAttemptedRef.current.add(id);
     let active = true;
     fetcherRef
       .current({ search: '', page: 1, pageSize: 50 })
@@ -187,7 +191,7 @@ export function AsyncCombobox(props: AsyncComboboxProps) {
     return () => {
       active = false;
     };
-  }, [selectedIds.join(','), knownOptions]);
+  }, [selectedIds.join(',')]);
 
   const isSelected = (val: string) => selectedIds.includes(val);
 

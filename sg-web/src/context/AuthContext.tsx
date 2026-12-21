@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { syncLocaleFromProfile } from '@/i18n';
 import { setUnauthorizedHandler } from '@/services/apiClient';
@@ -41,19 +41,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [serverUrl, setServerUrl] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
+  const signingOutRef = useRef(false);
+
   const signOut = useCallback(async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     try {
-      await authService.signOut();
-    } catch {
-      // Ignore network sign-out errors and still clear local session
+      try {
+        await authService.signOut();
+      } catch {
+        // Ignore network sign-out errors and still clear local session
+      }
+      try {
+        await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
+        await offlineService.clearAllOfflineTrainings();
+      } catch {
+        // Ignore storage cleanup errors
+      }
+      setUser(null);
+    } finally {
+      signingOutRef.current = false;
     }
-    try {
-      await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
-      await offlineService.clearAllOfflineTrainings();
-    } catch {
-      // Ignore storage cleanup errors
-    }
-    setUser(null);
   }, []);
 
   const refreshInstanceInfo = useCallback(async (): Promise<InstanceInfo | null> => {

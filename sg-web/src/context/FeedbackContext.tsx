@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import i18n from '../i18n';
 import { useTheme } from './ThemeContext';
 import { registerDialogHandlers } from '../utils/dialog';
 
@@ -55,11 +56,18 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
       onAlert: (title, message) => {
         const lower = title.toLowerCase();
         const tone: ToastTone =
-          lower.includes('erro') || lower.includes('error')
+          lower.includes('erro') || lower.includes('error') || lower.includes('falha') || lower.includes('failed')
             ? 'danger'
-            : lower.includes('sucesso') || lower.includes('success') || lower.includes('salvo')
+            : lower.includes('sucesso') ||
+                lower.includes('success') ||
+                lower.includes('éxito') ||
+                lower.includes('exito') ||
+                lower.includes('salvo') ||
+                lower.includes('saved')
               ? 'ok'
-              : 'info';
+              : lower.includes('aviso') || lower.includes('aten') || lower.includes('warn')
+                ? 'warn'
+                : 'info';
         notify(title, message, tone);
       },
       onConfirm: (title, message, onConfirmCb) => {
@@ -161,7 +169,7 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
                 ]}
               >
                 <Text style={[styles.btnText, { color: theme.textPrimary }]}>
-                  {confirmReq?.cancelLabel || 'Cancelar'}
+                  {confirmReq?.cancelLabel || i18n.t('common.cancel')}
                 </Text>
               </Pressable>
               <Pressable
@@ -177,7 +185,7 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
                 ]}
               >
                 <Text style={[styles.btnText, { color: '#ffffff' }]}>
-                  {confirmReq?.confirmLabel || 'Confirmar'}
+                  {confirmReq?.confirmLabel || i18n.t('common.confirm')}
                 </Text>
               </Pressable>
             </View>

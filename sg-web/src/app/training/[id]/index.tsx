@@ -300,8 +300,9 @@ export default function TrainingPlayerScreen() {
       }
 
       // 5. Progresso, Avaliações e Termo de ciência
+      const isPublished = onlineTraining.status === 'published';
       const [summaryRes, quizzesRes, ackRes] = await Promise.all([
-        user && canTrackProgress
+        user && isPublished
           ? progressService.getTrainingProgress(id).catch(() => null)
           : Promise.resolve(null),
         quizzesService.listForTraining(id, false).catch(() => []),
@@ -331,7 +332,7 @@ export default function TrainingPlayerScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id, authLoading, user, canTrackProgress, t]);
+  }, [id, authLoading, user, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1503,6 +1504,7 @@ const createStyles = (colors: AppTheme) => StyleSheet.create({
   },
   adminButtons: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   editBtn: {

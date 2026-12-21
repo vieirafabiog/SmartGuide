@@ -12,7 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../context/ThemeContext';
 import type { AppTheme } from '../constants/theme';
-import { showAlert } from '../utils/dialog';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { formatLocalizedDate, translateApiError } from '../i18n/errorMapper';
 import { reviewsService } from '../services/reviews.service';
 import type { TrainingReview, TrainingReviewsSummary } from '../types/database';
@@ -142,23 +142,25 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
     }
   };
 
-  const handleDeleteMyReview = async () => {
+  const handleDeleteMyReview = () => {
     if (saving) return;
-    try {
-      setSaving(true);
-      const res = await reviewsService.deleteMyReview(trainingId);
-      setSummary(res.summary);
-      setMyReview(null);
-      setReviews(res.reviews);
-      setRatingInput(5);
-      setCommentInput('');
-      setIsPublicInput(true);
-      onSummaryUpdated?.(res.summary);
-    } catch (err) {
-      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
-    } finally {
-      setSaving(false);
-    }
+    showConfirm(t('common.delete'), t('training.reviews.deleteConfirm'), async () => {
+      try {
+        setSaving(true);
+        const res = await reviewsService.deleteMyReview(trainingId);
+        setSummary(res.summary);
+        setMyReview(null);
+        setReviews(res.reviews);
+        setRatingInput(5);
+        setCommentInput('');
+        setIsPublicInput(true);
+        onSummaryUpdated?.(res.summary);
+      } catch (err) {
+        showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
+      } finally {
+        setSaving(false);
+      }
+    });
   };
 
   return (
@@ -258,7 +260,7 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
                 <View style={styles.reviewRightMeta}>
                   {!rev.is_public && (
                     <View style={styles.privateBadge}>
-                      <Ionicons name="eye-off-outline" size={12} color="#9A3412" />
+                      <Ionicons name="eye-off-outline" size={12} color={colors.warnText} />
                       <Text style={styles.privateBadgeText}>
                         {t('training.comments.privateBadge')}
                       </Text>

@@ -25,6 +25,7 @@ export function WebhooksTab() {
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
   const [hooks, setHooks] = useState<WebhookItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [testingId, setTestingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [events, setEvents] = useState<string[]>(['certificate.issued', 'assignment.created']);
@@ -35,12 +36,12 @@ export function WebhooksTab() {
     try {
       const list = await lmsService.listWebhooks();
       setHooks(list);
-    } catch {
-      // ignore
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -51,7 +52,14 @@ export function WebhooksTab() {
   };
 
   const handleCreate = async () => {
-    if (!name.trim() || !url.trim() || events.length === 0) return;
+    if (!name.trim() || !url.trim() || events.length === 0) {
+      showAlert(t('common.error'), t('common.requiredField'));
+      return;
+    }
+    if (!/^https?:\/\/.+/i.test(url.trim())) {
+      showAlert(t('common.error'), t('training.editor.invalidExternalUrl'));
+      return;
+    }
     setSaving(true);
     try {
       await lmsService.createWebhook({ name: name.trim(), url: url.trim(), events });
@@ -67,10 +75,36 @@ export function WebhooksTab() {
     }
   };
 
+  const handleToggleActive = async (h: WebhookItem) => {
+    try {
+      await lmsService.updateWebhook(h.id, { isActive: !h.isActive });
+      await load();
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
+    }
+  };
+
+  const handleTest = async (h: WebhookItem) => {
+    setTestingId(h.id);
+    try {
+      const res = await lmsService.testWebhook(h.id);
+      showAlert(res.ok ? t('common.success') : t('common.error'), res.message);
+      await load();
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
   const handleDelete = (h: WebhookItem) => {
     showConfirm(t('common.delete'), `"${h.name}"?`, async () => {
-      await lmsService.deleteWebhook(h.id);
-      await load();
+      try {
+        await lmsService.deleteWebhook(h.id);
+        await load();
+      } catch (err) {
+        showAlert(t('common.error'), translateApiError(err));
+      }
     });
   };
 
@@ -166,15 +200,30 @@ export function WebhooksTab() {
     {
       key: 'actions',
       header: t('learning.colActions'),
-      width: 110,
+      width: 260,
       align: 'right',
       render: (r) => (
-        <CoreButton
-          label={t('common.delete')}
-          size="sm"
-          variant="danger"
-          onPress={() => handleDelete(r)}
-        />
+        <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'flex-end' }}>
+          <CoreButton
+            label={testingId === r.id ? t('common.loading') : t('webhooks.testAction')}
+            size="sm"
+            variant="tonal"
+            disabled={testingId === r.id}
+            onPress={() => void handleTest(r)}
+          />
+          <CoreButton
+            label={r.isActive ? t('common.inactive') : t('common.active')}
+            size="sm"
+            variant="default"
+            onPress={() => void handleToggleActive(r)}
+          />
+          <CoreButton
+            label={t('common.delete')}
+            size="sm"
+            variant="danger"
+            onPress={() => handleDelete(r)}
+          />
+        </View>
       ),
     },
   ];

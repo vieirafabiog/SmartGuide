@@ -80,7 +80,9 @@ export function InstanceSettingsTab() {
           if (active) setQrDataUri(dataUrl);
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (active) showAlert(t('common.error'), translateApiError(err));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });

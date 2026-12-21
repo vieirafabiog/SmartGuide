@@ -60,17 +60,21 @@ function textAlignStyle(align?: TextAlign) {
 function toEmbedIframeUrl(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
-    if (u.hostname.includes('youtube.com')) {
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const host = u.hostname.toLowerCase();
+    if (/^(www\.|m\.)?youtube\.com$/.test(host)) {
       const v = u.searchParams.get('v');
       if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}`;
-      if (u.pathname.startsWith('/embed/')) return rawUrl;
+      const embedMatch = /^\/embed\/([a-zA-Z0-9_-]+)/.exec(u.pathname);
+      if (embedMatch?.[1]) return `https://www.youtube.com/embed/${encodeURIComponent(embedMatch[1])}`;
     }
-    if (u.hostname === 'youtu.be') {
-      const id = u.pathname.replace(/^\/+/, '');
+    if (host === 'youtu.be') {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
       if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}`;
     }
-    if (u.hostname.includes('vimeo.com')) {
-      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+    if (/^(www\.|player\.)?vimeo\.com$/.test(host)) {
+      const segs = u.pathname.replace(/^\/+/, '').split('/').filter(Boolean);
+      const id = segs[segs.length - 1];
       if (id && /^\d+$/.test(id)) return `https://player.vimeo.com/video/${id}`;
     }
   } catch {

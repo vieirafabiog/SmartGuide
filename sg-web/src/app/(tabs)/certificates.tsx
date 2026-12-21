@@ -13,6 +13,8 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../context/ThemeContext';
 import { certificatesService, type CertificateItem } from '../../services/certificates.service';
 import { certificatePdfService } from '../../services/certificatePdf.service';
+import { translateApiError } from '../../i18n/errorMapper';
+import { showAlert } from '../../utils/dialog';
 import {
   CoreButton,
   CoreInput,
@@ -126,7 +128,11 @@ export default function CertificatesScreen() {
             icon="download-outline"
             size="sm"
             variant="tonal"
-            onPress={() => void certificatePdfService.downloadCertificatePdf(row, { footerText })}
+            onPress={() => {
+              void certificatePdfService
+                .downloadCertificatePdf(row, { footerText })
+                .catch((err) => showAlert(t('common.error'), translateApiError(err)));
+            }}
           />
           <CoreButton
             label={t('certificates.verify')}

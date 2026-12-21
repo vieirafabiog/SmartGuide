@@ -22,7 +22,10 @@ export default function ForgotPasswordScreen() {
   const [done, setDone] = useState(false);
 
   const handleRequestLink = async () => {
-    if (!email.trim()) return;
+    if (!email.trim()) {
+      showAlert(t('common.error'), t('common.requiredField'));
+      return;
+    }
     setSubmitting(true);
     try {
       await lmsService.forgotPassword(email.trim());

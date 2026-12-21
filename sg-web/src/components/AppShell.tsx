@@ -22,6 +22,7 @@ import {
   type NotificationItem,
 } from '../services/lms.service';
 import { pushService } from '../services/push.service';
+import { storageService } from '../services/storage.service';
 import { showAlert } from '../utils/dialog';
 import { CoreButton, CoreInput, CoreModal } from './ui/CoreUI';
 import { LanguageSelector } from './LanguageSelector';
@@ -155,8 +156,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     typeof globalParams.tab === 'string' && globalParams.tab.length > 0
       ? globalParams.tab
       : null;
-  const activeAdminTab = routeTabParam ?? urlTabParam ?? selectedAdminTab ?? 'assignments';
-
   const role = user?.role ?? 'user';
   const isAdmin = role === 'admin';
   const isManager = role === 'manager';
@@ -164,12 +163,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const canManage = isAdmin || isManager;
   const canAuthor = isAdmin || isCreator;
 
+  const defaultAdminTab = isCreator && !canManage ? 'certificate-templates' : 'analytics';
+  const activeAdminTab = routeTabParam ?? urlTabParam ?? selectedAdminTab ?? defaultAdminTab;
+
   const siteName = instanceInfo?.name || 'Smart Guide';
-  const logoUri = instanceInfo?.logoUrl
-    ? instanceInfo.logoUrl.startsWith('http')
-      ? instanceInfo.logoUrl
-      : `${process.env.EXPO_PUBLIC_API_URL || ''}${instanceInfo.logoUrl}`
-    : null;
+  const [logoUri, setLogoUri] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!instanceInfo?.logoUrl) {
+      setLogoUri(null);
+      return;
+    }
+    void storageService
+      .resolveMediaUrl(instanceInfo.logoUrl)
+      .then((url) => {
+        if (active) setLogoUri(url || null);
+      })
+      .catch(() => {
+        if (active) setLogoUri(instanceInfo.logoUrl ?? null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [instanceInfo?.logoUrl]);
 
   const navItems: NavItem[] = useMemo(() => {
     const items: NavItem[] = [
@@ -267,6 +284,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             adminTab: 'webhooks',
           },
           {
+            id: 'api-keys',
+            label: t('nav.apiKeys'),
+            icon: 'key-outline',
+            path: '/admin?tab=api-keys',
+            adminTab: 'api-keys',
+          },
+          {
             id: 'settings',
             label: t('nav.settings'),
             icon: 'settings-outline',
@@ -285,6 +309,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
     }
 
+    items.push({
+      id: 'help',
+      label: t('nav.help'),
+      icon: 'book-outline',
+      path: '/help',
+    });
+
     return items;
   }, [canAuthor, canManage, isAdmin, isCreator, t]);
 
@@ -300,6 +331,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       pathname.endsWith('/edit') ||
       pathname.endsWith('/share') ||
       pathname.endsWith('/progress');
+    if (item.path === '/help' && pathname.startsWith('/help')) {
+      return true;
+    }
     if (item.path === '/my-trainings' && isManageTrainingRoute) {
       return true;
     }
@@ -782,13 +816,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           },
         ]
       : []),
-    ...(canManage
+    ...(canManage || isCreator
       ? [
           {
             id: 'admin',
             label: t('nav.management'),
             icon: 'briefcase-outline' as const,
-            path: '/admin?tab=assignments',
+            path: canManage ? '/admin?tab=analytics' : '/admin?tab=certificate-templates',
+            adminTab: canManage ? 'analytics' : 'certificate-templates',
           },
         ]
       : []),
@@ -815,6 +850,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Text>
         </View>
         <View style={styles.mobileTopbarRight}>
+          <Pressable onPress={() => setSearchOpen(true)} style={styles.topbarIconBtn}>
+            <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setNotifOpen(true);
+              void loadNotifications();
+            }}
+            style={styles.topbarIconBtn}
+          >
+            <Ionicons name="notifications-outline" size={18} color={theme.textSecondary} />
+            {unreadCount > 0 ? (
+              <View style={[styles.notifBadge, { backgroundColor: theme.primary }]}>
+                <Text style={styles.notifBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            ) : null}
+          </Pressable>
           <LanguageSelector compact />
           <Pressable onPress={toggleTheme} style={styles.topbarIconBtn}>
             <Ionicons
@@ -844,7 +896,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <View style={styles.sidebarHead}>
               <View style={styles.brandBtn}>
-                <Ionicons name="school-outline" size={20} color={theme.primary} />
+                {logoUri ? (
+                  <Image source={{ uri: logoUri }} style={styles.brandLogo} resizeMode="contain" />
+                ) : (
+                  <Ionicons name="school-outline" size={20} color={theme.primary} />
+                )}
                 <Text style={[styles.brandName, { color: theme.textPrimary }]}>{siteName}</Text>
               </View>
               <Pressable onPress={() => setMobileDrawerOpen(false)} style={styles.collapseBtn}>
@@ -854,7 +910,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {renderNavList(false)}
           </View>
           <Pressable
-            style={styles.drawerBackdrop}
+            style={[styles.drawerBackdrop, { backgroundColor: theme.bgBackdrop }]}
             onPress={() => setMobileDrawerOpen(false)}
           />
         </View>
@@ -876,7 +932,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           return (
             <Pressable
               key={tab.id}
-              onPress={() => handleNavigate(tab.path)}
+              onPress={() => handleNavigate(tab.path, 'adminTab' in tab ? tab.adminTab : undefined)}
               style={styles.mobileBottomTab}
             >
               <Ionicons
