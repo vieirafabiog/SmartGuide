@@ -20,7 +20,7 @@
     "or": "or",
     "error": "Error",
     "success": "Success",
-    "requiredField": "Required field.",
+    "requiredField": "Please fill in all required fields.",
     "noResults": "No results found.",
     "previous": "Previous",
     "next": "Next",
@@ -29,7 +29,8 @@
     "total": "total",
     "color": "Color",
     "done": "Done",
-    "info": "Information"
+    "info": "Information",
+    "retry": "Try again"
   },
   "roles": {
     "admin": "Administrator",
@@ -61,7 +62,7 @@
     "users": "Users",
     "categories": "Categories",
     "settings": "Settings",
-    "apiKeys": "API Keys",
+    "apiKeys": "API keys",
     "collapseMenu": "Collapse menu",
     "toggleTheme": "Toggle theme",
     "openMenu": "Open menu",
@@ -74,7 +75,8 @@
     "webhooks": "Webhooks",
     "searchShortcut": "Search...",
     "notifications": "Notifications",
-    "certTemplates": "Certificate templates"
+    "certTemplates": "Certificate templates",
+    "help": "Help"
   },
   "auth": {
     "welcomeTitle": "Sign in to your account",
@@ -399,7 +401,8 @@
       "savedSuccess": "Review saved successfully!",
       "empty": "No public reviews yet.",
       "noRatingsYet": "No ratings yet",
-      "you": "You"
+      "you": "You",
+      "deleteConfirm": "Are you sure you want to delete your review?"
     },
     "status": {
       "published": "Published",
@@ -916,7 +919,8 @@
     "modalTitle": "Create webhook",
     "urlLabel": "Destination URL (HTTPS)",
     "eventsLabel": "Events",
-    "emptyTitle": "No webhooks configured"
+    "emptyTitle": "No webhooks configured",
+    "testAction": "Test"
   },
   "sgPackage": {
     "exportBtn": "Export .sg",
@@ -1035,5 +1039,19 @@
     "sendAnswerBtn": "Send answer",
     "answeredSuccess": "Answer saved successfully.",
     "deleteConfirm": "Are you sure you want to delete this question?"
+  },
+  "help": {
+    "title": "Help Center",
+    "subtitle": "Complete step-by-step guide to using every feature in Smart Guide",
+    "searchPlaceholder": "Search by topic, screen, or task...",
+    "roleLearner": "Learner",
+    "roleCreator": "Instructor / Creator",
+    "roleAdmin": "Manager / Admin",
+    "topicsCount": "{{count}} topic(s)",
+    "stepsLabel": "{{count}} step(s)",
+    "tipLabel": "Practical tip",
+    "emptyTitle": "No topics found",
+    "emptySubtitle": "Try searching with different keywords or clear the role filter.",
+    "clearFilters": "Clear filters"
   }
 }

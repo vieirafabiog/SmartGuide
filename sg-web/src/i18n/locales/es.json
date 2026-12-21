@@ -20,7 +20,7 @@
     "or": "o",
     "error": "Error",
     "success": "Éxito",
-    "requiredField": "Campo obligatorio.",
+    "requiredField": "Completa todos los campos obligatorios.",
     "noResults": "No se encontraron resultados.",
     "previous": "Anterior",
     "next": "Siguiente",
@@ -29,7 +29,8 @@
     "total": "total",
     "color": "Color",
     "done": "Listo",
-    "info": "Información"
+    "info": "Información",
+    "retry": "Intentar de nuevo"
   },
   "roles": {
     "admin": "Administrador",
@@ -61,7 +62,7 @@
     "users": "Usuarios",
     "categories": "Categorías",
     "settings": "Configuración",
-    "apiKeys": "Claves API",
+    "apiKeys": "Claves de acceso",
     "collapseMenu": "Contraer menú",
     "toggleTheme": "Cambiar tema",
     "openMenu": "Abrir menú",
@@ -74,7 +75,8 @@
     "webhooks": "Webhooks",
     "searchShortcut": "Buscar...",
     "notifications": "Notificaciones",
-    "certTemplates": "Modelos de certificado"
+    "certTemplates": "Modelos de certificado",
+    "help": "Ayuda"
   },
   "auth": {
     "welcomeTitle": "Inicia sesión en tu cuenta",
@@ -399,7 +401,8 @@
       "savedSuccess": "¡Evaluación guardada correctamente!",
       "empty": "Aún no hay evaluaciones públicas.",
       "noRatingsYet": "Sin evaluaciones",
-      "you": "Tú"
+      "you": "Tú",
+      "deleteConfirm": "¿Estás seguro de que deseas eliminar tu evaluación?"
     },
     "status": {
       "published": "Publicado",
@@ -916,7 +919,8 @@
     "modalTitle": "Crear webhook",
     "urlLabel": "URL de destino (HTTPS)",
     "eventsLabel": "Eventos",
-    "emptyTitle": "No hay webhooks configurados"
+    "emptyTitle": "No hay webhooks configurados",
+    "testAction": "Probar"
   },
   "sgPackage": {
     "exportBtn": "Exportar .sg",
@@ -1035,5 +1039,19 @@
     "sendAnswerBtn": "Enviar respuesta",
     "answeredSuccess": "Respuesta guardada correctamente.",
     "deleteConfirm": "¿Estás seguro de que deseas eliminar esta duda?"
+  },
+  "help": {
+    "title": "Centro de Ayuda",
+    "subtitle": "Guía completa paso a paso para usar todas las funciones de Smart Guide",
+    "searchPlaceholder": "Buscar por tema, pantalla o tarea...",
+    "roleLearner": "Colaborador",
+    "roleCreator": "Instructor / Creador",
+    "roleAdmin": "Gestor / Administrador",
+    "topicsCount": "{{count}} tema(s)",
+    "stepsLabel": "{{count}} paso(s)",
+    "tipLabel": "Consejo práctico",
+    "emptyTitle": "No se encontraron temas",
+    "emptySubtitle": "Prueba con otras palabras o limpia el filtro de perfil.",
+    "clearFilters": "Limpiar filtros"
   }
 }
