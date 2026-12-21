@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import {
   HELP_ARTICLES,
@@ -29,6 +31,8 @@ function resolveHelpLocale(lang: string | undefined): HelpLocale {
 export default function HelpScreen() {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
+  const { user } = useAuth();
+  const router = useRouter();
   const { width } = useWindowDimensions();
 
   const locale = resolveHelpLocale(i18n.language);
@@ -37,6 +41,7 @@ export default function HelpScreen() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [selectedId, setSelectedId] = useState<string>(HELP_ARTICLES[0]!.id);
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -47,16 +52,29 @@ export default function HelpScreen() {
       return (
         c.title.toLowerCase().includes(q) ||
         c.summary.toLowerCase().includes(q) ||
-        c.steps.some((s) => s.toLowerCase().includes(q)) ||
+        c.whenToUse.toLowerCase().includes(q) ||
+        c.steps.some(
+          (s) => s.title.toLowerCase().includes(q) || s.detail.toLowerCase().includes(q),
+        ) ||
+        (c.table
+          ? c.table.rows.some((r) => r.some((cell) => cell.toLowerCase().includes(q)))
+          : false) ||
+        (c.faq
+          ? c.faq.some((f) => f.q.toLowerCase().includes(q) || f.a.toLowerCase().includes(q))
+          : false) ||
         (c.tip ? c.tip.toLowerCase().includes(q) : false)
       );
     });
   }, [locale, roleFilter, search]);
 
-  const activeArticle = useMemo(() => {
-    const found = filtered.find((a) => a.id === selectedId);
-    return found ?? filtered[0] ?? null;
+  const activeIndex = useMemo(() => {
+    const idx = filtered.findIndex((a) => a.id === selectedId);
+    return idx >= 0 ? idx : 0;
   }, [filtered, selectedId]);
+
+  const activeArticle = filtered[activeIndex] ?? null;
+  const prevArticle = activeIndex > 0 ? filtered[activeIndex - 1] : null;
+  const nextArticle = activeIndex < filtered.length - 1 ? filtered[activeIndex + 1] : null;
 
   const roleLabel = (role: HelpRole) => {
     if (role === 'learner') return t('help.roleLearner');
@@ -68,6 +86,24 @@ export default function HelpScreen() {
     if (role === 'learner') return 'ok';
     if (role === 'creator') return 'primary';
     return 'neutral';
+  };
+
+  const canOpenActionRoute = (route?: string): boolean => {
+    if (!route) return false;
+    const role = user?.role ?? 'user';
+    if (route.startsWith('/admin?tab=ai') || route.startsWith('/admin?tab=users')) {
+      return role === 'admin';
+    }
+    if (route.startsWith('/admin?tab=certificate-templates')) {
+      return role === 'admin' || role === 'creator';
+    }
+    if (route.startsWith('/admin')) {
+      return role === 'admin' || role === 'manager';
+    }
+    if (route.startsWith('/my-trainings')) {
+      return role === 'admin' || role === 'creator';
+    }
+    return true;
   };
 
   return (
@@ -135,7 +171,10 @@ export default function HelpScreen() {
                 return (
                   <Pressable
                     key={article.id}
-                    onPress={() => setSelectedId(article.id)}
+                    onPress={() => {
+                      setSelectedId(article.id);
+                      setOpenFaqIdx(0);
+                    }}
                     style={[
                       styles.topicItem,
                       {
@@ -169,7 +208,7 @@ export default function HelpScreen() {
                           },
                         ]}
                       >
-                        {roleLabel(article.role)}
+                        {roleLabel(article.role)} · {t('help.readMinutes', { min: article.readMinutes })}
                       </Text>
                     </View>
                   </Pressable>
@@ -178,13 +217,23 @@ export default function HelpScreen() {
             </View>
           </SurfaceCard>
 
-          {/* Conteúdo do artigo selecionado */}
+          {/* Conteúdo detalhado do artigo */}
           {activeArticle ? (
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, gap: 14 }}>
               <SectionCard
                 title={activeArticle.content[locale].title}
                 subtitle={activeArticle.content[locale].summary}
                 icon={activeArticle.icon}
+                actionLabel={
+                  canOpenActionRoute(activeArticle.actionRoute)
+                    ? t('help.openScreen')
+                    : undefined
+                }
+                onAction={
+                  canOpenActionRoute(activeArticle.actionRoute)
+                    ? () => router.push(activeArticle.actionRoute as any)
+                    : undefined
+                }
               >
                 <View style={styles.metaRow}>
                   <StatusPill
@@ -194,10 +243,27 @@ export default function HelpScreen() {
                   <Text style={{ color: theme.textMuted, fontSize: 12.5 }}>
                     {t('help.stepsLabel', {
                       count: activeArticle.content[locale].steps.length,
-                    })}
+                    })}{' '}
+                    · {t('help.readMinutes', { min: activeArticle.readMinutes })}
                   </Text>
                 </View>
 
+                {/* Para que serve */}
+                <View
+                  style={[
+                    styles.whenBox,
+                    { backgroundColor: theme.bgElevated, borderColor: theme.borderSubtle },
+                  ]}
+                >
+                  <Text style={[styles.whenLabel, { color: theme.primary }]}>
+                    {t('help.whenToUse')}
+                  </Text>
+                  <Text style={[styles.whenText, { color: theme.textPrimary }]}>
+                    {activeArticle.content[locale].whenToUse}
+                  </Text>
+                </View>
+
+                {/* Passo a passo detalhado */}
                 <View style={styles.stepsList}>
                   {activeArticle.content[locale].steps.map((step, idx) => (
                     <View
@@ -215,36 +281,175 @@ export default function HelpScreen() {
                           {idx + 1}
                         </Text>
                       </View>
-                      <Text style={[styles.stepText, { color: theme.textPrimary }]}>{step}</Text>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={[styles.stepTitle, { color: theme.textPrimary }]}>
+                          {step.title}
+                        </Text>
+                        <Text style={[styles.stepDetail, { color: theme.textSecondary }]}>
+                          {step.detail}
+                        </Text>
+                      </View>
                     </View>
                   ))}
                 </View>
 
+                {/* Tabela comparativa (quando houver) */}
+                {activeArticle.content[locale].table ? (
+                  <ScrollView horizontal style={{ marginTop: 16 }}>
+                    <View style={[styles.compTable, { borderColor: theme.borderDefault }]}>
+                      <View style={[styles.compRow, { backgroundColor: theme.bgElevated }]}>
+                        {activeArticle.content[locale].table!.headers.map((h, hIdx) => (
+                          <View
+                            key={hIdx}
+                            style={[styles.compCell, { borderColor: theme.borderSubtle }]}
+                          >
+                            <Text style={{ fontWeight: '700', fontSize: 12.5, color: theme.textPrimary }}>
+                              {h}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                      {activeArticle.content[locale].table!.rows.map((row, rIdx) => (
+                        <View key={rIdx} style={styles.compRow}>
+                          {row.map((cell, cIdx) => (
+                            <View
+                              key={cIdx}
+                              style={[styles.compCell, { borderColor: theme.borderSubtle }]}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: cIdx === 0 ? '600' : '400',
+                                  color: cIdx === 0 ? theme.textPrimary : theme.textSecondary,
+                                }}
+                              >
+                                {cell}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+                  </ScrollView>
+                ) : null}
+
+                {/* Dica prática */}
                 {activeArticle.content[locale].tip ? (
                   <View
                     style={[
-                      styles.tipBox,
+                      styles.calloutBox,
                       {
                         backgroundColor: theme.primaryContainer,
                         borderLeftColor: theme.primary,
                       },
                     ]}
                   >
-                    <Ionicons
-                      name="bulb-outline"
-                      size={18}
-                      color={theme.onPrimaryContainer}
-                    />
+                    <Ionicons name="bulb-outline" size={18} color={theme.onPrimaryContainer} />
                     <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[styles.tipLabel, { color: theme.onPrimaryContainer }]}>
+                      <Text style={[styles.calloutLabel, { color: theme.onPrimaryContainer }]}>
                         {t('help.tipLabel')}
                       </Text>
-                      <Text style={[styles.tipText, { color: theme.onPrimaryContainer }]}>
+                      <Text style={[styles.calloutText, { color: theme.onPrimaryContainer }]}>
                         {activeArticle.content[locale].tip}
                       </Text>
                     </View>
                   </View>
                 ) : null}
+
+                {/* Aviso / Atenção */}
+                {activeArticle.content[locale].warning ? (
+                  <View
+                    style={[
+                      styles.calloutBox,
+                      {
+                        backgroundColor: theme.warnBg,
+                        borderLeftColor: theme.warnBorder,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="alert-circle-outline" size={18} color={theme.warnText} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.calloutLabel, { color: theme.warnText }]}>
+                        {t('help.warningLabel')}
+                      </Text>
+                      <Text style={[styles.calloutText, { color: theme.warnText }]}>
+                        {activeArticle.content[locale].warning}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+
+                {/* Perguntas frequentes */}
+                {activeArticle.content[locale].faq &&
+                activeArticle.content[locale].faq!.length > 0 ? (
+                  <View style={{ marginTop: 18, gap: 8 }}>
+                    <Text style={[styles.faqHeading, { color: theme.textPrimary }]}>
+                      {t('help.faqTitle')}
+                    </Text>
+                    {activeArticle.content[locale].faq!.map((item, fIdx) => {
+                      const expanded = openFaqIdx === fIdx;
+                      return (
+                        <Pressable
+                          key={fIdx}
+                          onPress={() => setOpenFaqIdx(expanded ? null : fIdx)}
+                          style={[
+                            styles.faqItem,
+                            {
+                              backgroundColor: theme.bgElevated,
+                              borderColor: theme.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <View style={styles.faqHeader}>
+                            <Text style={[styles.faqQ, { color: theme.textPrimary }]}>
+                              {item.q}
+                            </Text>
+                            <Ionicons
+                              name={expanded ? 'chevron-up' : 'chevron-down'}
+                              size={16}
+                              color={theme.textMuted}
+                            />
+                          </View>
+                          {expanded ? (
+                            <Text style={[styles.faqA, { color: theme.textSecondary }]}>
+                              {item.a}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {/* Navegação Anterior / Próximo */}
+                <View style={[styles.navFooter, { borderTopColor: theme.borderSubtle }]}>
+                  {prevArticle ? (
+                    <CoreButton
+                      label={`${t('help.prevTopic')}: ${prevArticle.content[locale].title.slice(0, 28)}`}
+                      icon="arrow-back"
+                      size="sm"
+                      variant="default"
+                      onPress={() => {
+                        setSelectedId(prevArticle.id);
+                        setOpenFaqIdx(0);
+                      }}
+                    />
+                  ) : (
+                    <View />
+                  )}
+                  {nextArticle ? (
+                    <CoreButton
+                      label={`${t('help.nextTopic')}: ${nextArticle.content[locale].title.slice(0, 28)}`}
+                      icon="arrow-forward"
+                      size="sm"
+                      variant="tonal"
+                      onPress={() => {
+                        setSelectedId(nextArticle.id);
+                        setOpenFaqIdx(0);
+                      }}
+                    />
+                  ) : null}
+                </View>
               </SectionCard>
             </View>
           ) : null}
@@ -266,29 +471,16 @@ const styles = StyleSheet.create({
     paddingVertical: 40,
     gap: 8,
   },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  emptySubtitle: {
-    fontSize: 13,
-    textAlign: 'center',
-  },
+  emptyTitle: { fontSize: 15, fontWeight: '700' },
+  emptySubtitle: { fontSize: 13, textAlign: 'center' },
   layout: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 16,
   },
-  layoutStack: {
-    flexDirection: 'column',
-  },
-  topicList: {
-    gap: 10,
-    width: '100%',
-  },
-  topicListDesktop: {
-    width: 320,
-  },
+  layoutStack: { flexDirection: 'column' },
+  topicList: { gap: 10, width: '100%' },
+  topicListDesktop: { width: 320 },
   topicListHeading: {
     fontSize: 11.5,
     fontWeight: '700',
@@ -303,24 +495,29 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
-  topicTitle: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  topicRole: {
-    fontSize: 11.5,
-    fontWeight: '500',
-  },
+  topicTitle: { fontSize: 13.5, fontWeight: '600', lineHeight: 18 },
+  topicRole: { fontSize: 11.5, fontWeight: '500' },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  whenBox: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    gap: 3,
     marginBottom: 14,
   },
-  stepsList: {
-    gap: 10,
+  whenLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
+  whenText: { fontSize: 13.5, lineHeight: 20 },
+  stepsList: { gap: 10 },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -337,30 +534,52 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 1,
   },
-  stepBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
+  stepBadgeText: { fontSize: 12, fontWeight: '700' },
+  stepTitle: { fontSize: 14, fontWeight: '700', lineHeight: 20 },
+  stepDetail: { fontSize: 13.5, lineHeight: 20 },
+  compTable: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
+  compRow: { flexDirection: 'row' },
+  compCell: {
+    minWidth: 160,
+    maxWidth: 280,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
   },
-  stepText: {
-    flex: 1,
-    fontSize: 14,
-    lineHeight: 21,
-  },
-  tipBox: {
+  calloutBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    marginTop: 16,
+    marginTop: 14,
     padding: 12,
     borderRadius: 8,
     borderLeftWidth: 3,
   },
-  tipLabel: {
-    fontSize: 12,
-    fontWeight: '700',
+  calloutLabel: { fontSize: 12, fontWeight: '700' },
+  calloutText: { fontSize: 13.5, lineHeight: 20 },
+  faqHeading: { fontSize: 14.5, fontWeight: '700' },
+  faqItem: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    gap: 6,
   },
-  tipText: {
-    fontSize: 13.5,
-    lineHeight: 20,
+  faqHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  faqQ: { flex: 1, fontSize: 13.5, fontWeight: '600' },
+  faqA: { fontSize: 13, lineHeight: 19 },
+  navFooter: {
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
 });

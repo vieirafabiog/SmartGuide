@@ -1054,7 +1054,14 @@
     "tipLabel": "Consejo práctico",
     "emptyTitle": "No se encontraron temas",
     "emptySubtitle": "Prueba con otras palabras o limpia el filtro de perfil.",
-    "clearFilters": "Limpiar filtros"
+    "clearFilters": "Limpiar filtros",
+    "whenToUse": "Para qué sirve",
+    "openScreen": "Abrir esta pantalla",
+    "warningLabel": "Atención importante",
+    "faqTitle": "Preguntas frecuentes",
+    "readMinutes": "{{min}} min de lectura",
+    "prevTopic": "Anterior",
+    "nextTopic": "Siguiente"
   },
   "ai": {
     "title": "Asistente IA",

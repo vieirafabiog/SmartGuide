@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,6 +28,7 @@ import {
   StatusPill,
   SurfaceCard,
 } from '../../components/ui/CoreUI';
+import { MarkdownMessage } from '../../components/MarkdownMessage';
 
 export default function AssistantScreen() {
   const { t } = useTranslation();
@@ -394,15 +396,19 @@ export default function AssistantScreen() {
                             },
                       ]}
                     >
-                      <Text
-                        style={{
-                          color: isUser ? theme.onPrimary : theme.textPrimary,
-                          fontSize: 14,
-                          lineHeight: 21,
-                        }}
-                      >
-                        {msg.content}
-                      </Text>
+                      {isUser ? (
+                        <Text
+                          style={{
+                            color: theme.onPrimary,
+                            fontSize: 14,
+                            lineHeight: 21,
+                          }}
+                        >
+                          {msg.content}
+                        </Text>
+                      ) : (
+                        <MarkdownMessage content={msg.content} />
+                      )}
 
                       {!isUser && citations.length > 0 ? (
                         <View
@@ -487,7 +493,12 @@ export default function AssistantScreen() {
               placeholder={t('ai.inputPlaceholder')}
               multiline
               style={{ flex: 1, maxHeight: 110 }}
-              onSubmitEditing={() => void handleSend()}
+              onKeyPress={(e: any) => {
+                if (Platform.OS === 'web' && e?.nativeEvent?.key === 'Enter' && !e?.nativeEvent?.shiftKey) {
+                  e.preventDefault?.();
+                  void handleSend();
+                }
+              }}
             />
             <CoreButton
               label={t('ai.sendBtn')}

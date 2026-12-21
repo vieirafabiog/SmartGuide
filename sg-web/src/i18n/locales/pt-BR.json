@@ -1054,7 +1054,14 @@
     "tipLabel": "Dica prática",
     "emptyTitle": "Nenhum tópico encontrado",
     "emptySubtitle": "Tente buscar com outras palavras ou limpe o filtro de perfil.",
-    "clearFilters": "Limpar filtros"
+    "clearFilters": "Limpar filtros",
+    "whenToUse": "Para que serve",
+    "openScreen": "Abrir esta tela",
+    "warningLabel": "Atenção importante",
+    "faqTitle": "Perguntas frequentes",
+    "readMinutes": "{{min}} min de leitura",
+    "prevTopic": "Anterior",
+    "nextTopic": "Próximo"
   },
   "ai": {
     "title": "Assistente IA",

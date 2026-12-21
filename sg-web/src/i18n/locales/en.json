@@ -1054,7 +1054,14 @@
     "tipLabel": "Practical tip",
     "emptyTitle": "No topics found",
     "emptySubtitle": "Try searching with different keywords or clear the role filter.",
-    "clearFilters": "Clear filters"
+    "clearFilters": "Clear filters",
+    "whenToUse": "When to use",
+    "openScreen": "Open this screen",
+    "warningLabel": "Important notice",
+    "faqTitle": "Frequently asked questions",
+    "readMinutes": "{{min}} min read",
+    "prevTopic": "Previous",
+    "nextTopic": "Next"
   },
   "ai": {
     "title": "AI Assistant",
