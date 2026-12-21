@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { isPgForeignKeyViolation } from '../../db/pg-error.js';
 import type { Database } from '../../db/index.js';
 import {
   learningPathItems,
@@ -139,9 +140,11 @@ export function registerLearningPathRoutes(
         .orderBy(desc(learningPaths.updatedAt));
 
       const visible =
-        actor.role === 'admin' || actor.role === 'creator'
+        actor.role === 'admin'
           ? rows
-          : rows.filter((p) => p.status === 'published' && p.isPublic);
+          : actor.role === 'creator'
+            ? rows.filter((p) => p.createdBy === actor.id || (p.status === 'published' && p.isPublic))
+            : rows.filter((p) => p.status === 'published' && p.isPublic);
 
       const progressMap = await computePathProgress(
         visible.map((p) => p.id),
@@ -185,6 +188,14 @@ export function registerLearningPathRoutes(
       if (!pathRow) {
         return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Learning path not found' });
       }
+      const actor = request.currentUser!;
+      const canSee =
+        actor.role === 'admin' ||
+        pathRow.createdBy === actor.id ||
+        (pathRow.status === 'published' && pathRow.isPublic);
+      if (!canSee) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
 
       const progressMap = await computePathProgress([pathRow.id], request.currentUser!.id);
       const prog = progressMap.get(pathRow.id) ?? {
@@ -216,32 +227,39 @@ export function registerLearningPathRoutes(
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid payload' });
       }
       const data = parsed.data;
-      const created = await deps.db.transaction(async (tx) => {
-        const [p] = await tx
-          .insert(learningPaths)
-          .values({
-            title: data.title,
-            description: data.description,
-            status: data.status,
-            isPublic: data.isPublic,
-            enforceOrder: data.enforceOrder,
-            estimatedMinutes: data.estimatedMinutes ?? null,
-            createdBy: request.currentUser!.id,
-          })
-          .returning();
+      try {
+        const created = await deps.db.transaction(async (tx) => {
+          const [p] = await tx
+            .insert(learningPaths)
+            .values({
+              title: data.title,
+              description: data.description,
+              status: data.status,
+              isPublic: data.isPublic,
+              enforceOrder: data.enforceOrder,
+              estimatedMinutes: data.estimatedMinutes ?? null,
+              createdBy: request.currentUser!.id,
+            })
+            .returning();
 
-        const uniqueTrainingIds = Array.from(new Set(data.trainingIds));
-        await tx.insert(learningPathItems).values(
-          uniqueTrainingIds.map((tid, idx) => ({
-            pathId: p!.id,
-            trainingId: tid,
-            itemOrder: idx,
-            isRequired: true,
-          })),
-        );
-        return p!;
-      });
-      return reply.code(201).send({ path: created });
+          const uniqueTrainingIds = Array.from(new Set(data.trainingIds));
+          await tx.insert(learningPathItems).values(
+            uniqueTrainingIds.map((tid, idx) => ({
+              pathId: p!.id,
+              trainingId: tid,
+              itemOrder: idx,
+              isRequired: true,
+            })),
+          );
+          return p!;
+        });
+        return reply.code(201).send({ path: created });
+      } catch (err) {
+        if (isPgForeignKeyViolation(err)) {
+          return reply.code(400).send({ errorCode: 'INVALID_TRAINING', message: 'One or more training IDs do not exist' });
+        }
+        throw err;
+      }
     },
   );
 
@@ -254,39 +272,56 @@ export function registerLearningPathRoutes(
       if (!params.success || !body.success) {
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid payload' });
       }
-      const data = body.data;
-      const updated = await deps.db.transaction(async (tx) => {
-        const [p] = await tx
-          .update(learningPaths)
-          .set({
-            title: data.title,
-            description: data.description,
-            status: data.status,
-            isPublic: data.isPublic,
-            enforceOrder: data.enforceOrder,
-            estimatedMinutes: data.estimatedMinutes ?? null,
-            updatedAt: new Date(),
-          })
-          .where(eq(learningPaths.id, params.data.id))
-          .returning();
-        if (!p) return null;
-
-        await tx.delete(learningPathItems).where(eq(learningPathItems.pathId, p.id));
-        const uniqueTrainingIds = Array.from(new Set(data.trainingIds));
-        await tx.insert(learningPathItems).values(
-          uniqueTrainingIds.map((tid, idx) => ({
-            pathId: p.id,
-            trainingId: tid,
-            itemOrder: idx,
-            isRequired: true,
-          })),
-        );
-        return p;
-      });
-      if (!updated) {
+      const [existing] = await deps.db
+        .select({ id: learningPaths.id, createdBy: learningPaths.createdBy })
+        .from(learningPaths)
+        .where(eq(learningPaths.id, params.data.id))
+        .limit(1);
+      if (!existing) {
         return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
       }
-      return reply.code(200).send({ path: updated });
+      const actor = request.currentUser!;
+      if (actor.role !== 'admin' && existing.createdBy !== actor.id) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
+
+      const data = body.data;
+      try {
+        const updated = await deps.db.transaction(async (tx) => {
+          const [p] = await tx
+            .update(learningPaths)
+            .set({
+              title: data.title,
+              description: data.description,
+              status: data.status,
+              isPublic: data.isPublic,
+              enforceOrder: data.enforceOrder,
+              estimatedMinutes: data.estimatedMinutes ?? null,
+              updatedAt: new Date(),
+            })
+            .where(eq(learningPaths.id, params.data.id))
+            .returning();
+          if (!p) return null;
+
+          await tx.delete(learningPathItems).where(eq(learningPathItems.pathId, p.id));
+          const uniqueTrainingIds = Array.from(new Set(data.trainingIds));
+          await tx.insert(learningPathItems).values(
+            uniqueTrainingIds.map((tid, idx) => ({
+              pathId: p.id,
+              trainingId: tid,
+              itemOrder: idx,
+              isRequired: true,
+            })),
+          );
+          return p;
+        });
+        return reply.code(200).send({ path: updated });
+      } catch (err) {
+        if (isPgForeignKeyViolation(err)) {
+          return reply.code(400).send({ errorCode: 'INVALID_TRAINING', message: 'One or more training IDs do not exist' });
+        }
+        throw err;
+      }
     },
   );
 
@@ -297,6 +332,18 @@ export function registerLearningPathRoutes(
       const params = pathIdParamSchema.safeParse(request.params);
       if (!params.success) {
         return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
+      }
+      const [existing] = await deps.db
+        .select({ id: learningPaths.id, createdBy: learningPaths.createdBy })
+        .from(learningPaths)
+        .where(eq(learningPaths.id, params.data.id))
+        .limit(1);
+      if (!existing) {
+        return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      }
+      const actor = request.currentUser!;
+      if (actor.role !== 'admin' && existing.createdBy !== actor.id) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
       }
       await deps.db.delete(learningPaths).where(eq(learningPaths.id, params.data.id));
       return reply.code(204).send();

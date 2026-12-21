@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hashPassword } from 'better-auth/crypto';
 import { and, eq, gt } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -116,7 +116,7 @@ export function registerNotificationAndAuthExtraRoutes(
       if (!body.success) {
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid endpoint' });
       }
-      await removePushSubscription(deps.db, body.data.endpoint);
+      await removePushSubscription(deps.db, body.data.endpoint, request.currentUser!.id);
       return reply.code(200).send({ subscribed: false });
     },
   );
@@ -129,7 +129,7 @@ export function registerNotificationAndAuthExtraRoutes(
       if (!body.success) {
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid endpoint' });
       }
-      await removePushSubscription(deps.db, body.data.endpoint);
+      await removePushSubscription(deps.db, body.data.endpoint, request.currentUser!.id);
       return reply.code(200).send({ subscribed: false });
     },
   );
@@ -166,11 +166,14 @@ export function registerNotificationAndAuthExtraRoutes(
 
     if (found && found.isActive) {
       const token = randomBytes(24).toString('hex');
+      const tokenHash = createHash('sha256').update(token).digest('hex');
       const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+      const identifier = `pwd-reset:${found.id}`;
+      await deps.db.delete(verification).where(eq(verification.identifier, identifier));
       await deps.db.insert(verification).values({
         id: randomUUID(),
-        identifier: `pwd-reset:${found.id}`,
-        value: token,
+        identifier,
+        value: tokenHash,
         expiresAt,
       });
 
@@ -197,10 +200,11 @@ export function registerNotificationAndAuthExtraRoutes(
     }
 
     const now = new Date();
+    const tokenHash = createHash('sha256').update(parsed.data.token).digest('hex');
     const [record] = await deps.db
       .select()
       .from(verification)
-      .where(and(eq(verification.value, parsed.data.token), gt(verification.expiresAt, now)))
+      .where(and(eq(verification.value, tokenHash), gt(verification.expiresAt, now)))
       .limit(1);
 
     if (!record || !record.identifier.startsWith('pwd-reset:')) {
@@ -214,10 +218,22 @@ export function registerNotificationAndAuthExtraRoutes(
     const passwordHash = await hashPassword(parsed.data.newPassword);
 
     await deps.db.transaction(async (tx) => {
-      await tx
+      const updatedAcc = await tx
         .update(account)
         .set({ password: passwordHash, updatedAt: new Date() })
-        .where(and(eq(account.userId, userId), eq(account.providerId, 'credential')));
+        .where(and(eq(account.userId, userId), eq(account.providerId, 'credential')))
+        .returning({ id: account.id });
+      if (updatedAcc.length === 0) {
+        await tx.insert(account).values({
+          id: randomUUID(),
+          accountId: userId,
+          providerId: 'credential',
+          userId,
+          password: passwordHash,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
       await tx.delete(session).where(eq(session.userId, userId));
       await tx.delete(verification).where(eq(verification.id, record.id));
     });

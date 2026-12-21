@@ -4,7 +4,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
-import { canEditTraining } from '../../auth/permissions.js';
+import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
+import { getManageableTrainingIds, resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { Database } from '../../db/index.js';
 import {
   stepQuestions,
@@ -87,8 +88,15 @@ export function registerQuestionRoutes(
         return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid step ID' });
       }
       const [step] = await deps.db
-        .select({ id: trainingSteps.id, trainingId: trainingSteps.trainingId })
+        .select({
+          id: trainingSteps.id,
+          trainingId: trainingSteps.trainingId,
+          createdBy: trainings.createdBy,
+          status: trainings.status,
+          isPublic: trainings.isPublic,
+        })
         .from(trainingSteps)
+        .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
         .where(eq(trainingSteps.id, params.data.stepId))
         .limit(1);
       if (!step) {
@@ -96,6 +104,10 @@ export function registerQuestionRoutes(
       }
 
       const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, step.trainingId, actor.id);
+      if (!canViewTraining(actor.role, actor.id, step, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
       const canAnswer = await canAnswerForTraining(step.trainingId, actor.id, actor.role);
       const answerer = alias(user, 'answerer');
 
@@ -156,6 +168,8 @@ export function registerQuestionRoutes(
           trainingId: trainingSteps.trainingId,
           trainingTitle: trainings.title,
           trainingOwnerId: trainings.createdBy,
+          status: trainings.status,
+          isPublic: trainings.isPublic,
         })
         .from(trainingSteps)
         .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
@@ -167,6 +181,17 @@ export function registerQuestionRoutes(
       }
 
       const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, step.trainingId, actor.id);
+      if (
+        !canViewTraining(
+          actor.role,
+          actor.id,
+          { createdBy: step.trainingOwnerId, status: step.status, isPublic: step.isPublic },
+          perm,
+        )
+      ) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
       const [created] = await deps.db
         .insert(stepQuestions)
         .values({
@@ -472,6 +497,15 @@ export function registerQuestionRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const q = request.query as { status?: string; search?: string; trainingId?: string };
       const conditions = [];
+      const actor = request.currentUser!;
+
+      if (actor.role === 'creator') {
+        const manageableIds = await getManageableTrainingIds(deps.db, actor.id);
+        if (manageableIds.length === 0) {
+          return reply.code(200).send({ items: [] });
+        }
+        conditions.push(inArray(stepQuestions.trainingId, manageableIds));
+      }
 
       if (q.status === 'pending' || q.status === 'answered') {
         conditions.push(eq(stepQuestions.status, q.status));

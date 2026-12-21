@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import { canManageTrainingOwnership, canViewTraining } from '../../auth/permissions.js';
+import { resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { Database } from '../../db/index.js';
 import {
   trainingPermissions,
@@ -147,23 +148,14 @@ export function createDrizzleReviewsRepository(db: Database): ReviewsRepository 
       const t = tRows[0];
       if (!t) return null;
 
-      const permRows = await db
-        .select({ permission: trainingPermissions.permission })
-        .from(trainingPermissions)
-        .where(
-          and(
-            eq(trainingPermissions.trainingId, trainingId),
-            eq(trainingPermissions.userId, actorId),
-          ),
-        )
-        .limit(1);
+      const permissionLevel = await resolveEffectiveTrainingPermission(db, trainingId, actorId);
 
       return {
         id: t.id,
         createdBy: t.createdBy,
         status: t.status,
         isPublic: t.isPublic,
-        permissionLevel: permRows[0]?.permission ?? null,
+        permissionLevel,
       };
     },
 

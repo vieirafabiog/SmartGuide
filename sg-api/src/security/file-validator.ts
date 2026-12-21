@@ -19,6 +19,7 @@ export interface MediaValidationLimits {
 
 export interface MediaValidationOptions {
   allowDocuments?: boolean;
+  allowVideos?: boolean;
 }
 
 export class MediaValidationError extends Error {
@@ -160,7 +161,10 @@ export async function validateMediaBuffer(
     );
   }
 
-  if (spec.kind === 'document' && options?.allowDocuments === false) {
+  if (
+    (spec.kind === 'document' && options?.allowDocuments === false) ||
+    (spec.kind === 'video' && options?.allowVideos === false)
+  ) {
     throw new MediaValidationError(
       'UNSUPPORTED_FILE_TYPE_FOR_BUCKET',
       'Only image files are allowed for this upload target',

@@ -1,10 +1,11 @@
-import { and, asc, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
-import { canEditTraining } from '../../auth/permissions.js';
+import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
+import { getManageableTrainingIds, resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { Database } from '../../db/index.js';
 import {
   QUIZ_ATTEMPT_STATUSES,
@@ -305,87 +306,97 @@ export function registerQuizRoutes(
     userId: string,
     answers: z.infer<typeof submitAttemptSchema>['answers'],
   ) {
-    const pastAttempts = await deps.db
-      .select({ id: quizAttempts.id })
-      .from(quizAttempts)
-      .where(and(eq(quizAttempts.quizId, quiz.id), eq(quizAttempts.userId, userId)));
+    const { attempt, passed } = await deps.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${quiz.id}:${userId}`}))`);
 
-    if (quiz.maxAttempts !== null && pastAttempts.length >= quiz.maxAttempts) {
+      const pastAttempts = await tx
+        .select({ id: quizAttempts.id })
+        .from(quizAttempts)
+        .where(and(eq(quizAttempts.quizId, quiz.id), eq(quizAttempts.userId, userId)));
+
+      if (quiz.maxAttempts !== null && pastAttempts.length >= quiz.maxAttempts) {
+        return { attempt: null, passed: false };
+      }
+
+      const questions = await tx
+        .select()
+        .from(quizQuestions)
+        .where(eq(quizQuestions.quizId, quiz.id))
+        .orderBy(asc(quizQuestions.questionOrder));
+
+      const questionIds = questions.map((q) => q.id);
+      const options =
+        questionIds.length > 0
+          ? await tx
+              .select()
+              .from(quizOptions)
+              .where(inArray(quizOptions.questionId, questionIds))
+          : [];
+
+      const optionMap = new Map(options.map((o) => [o.id, o]));
+      const answerMap = new Map(answers.map((a) => [a.questionId, a]));
+
+      let score = 0;
+      let maxScore = 0;
+      let hasOpenEnded = false;
+      const storedAnswers: StoredAnswer[] = [];
+
+      for (const q of questions) {
+        maxScore += q.points;
+        const ans = answerMap.get(q.id);
+        if (q.questionType === 'open_ended') {
+          hasOpenEnded = true;
+          storedAnswers.push({
+            questionId: q.id,
+            questionType: q.questionType,
+            prompt: q.prompt,
+            maxPoints: q.points,
+            textAnswer: ans?.textAnswer ?? '',
+            awardedPoints: 0,
+            isCorrect: null,
+          });
+        } else {
+          const selected = ans?.selectedOptionId ? optionMap.get(ans.selectedOptionId) : null;
+          const correct = Boolean(selected && selected.questionId === q.id && selected.isCorrect);
+          const awarded = correct ? q.points : 0;
+          score += awarded;
+          storedAnswers.push({
+            questionId: q.id,
+            questionType: q.questionType,
+            prompt: q.prompt,
+            maxPoints: q.points,
+            selectedOptionId: ans?.selectedOptionId ?? null,
+            awardedPoints: awarded,
+            isCorrect: correct,
+          });
+        }
+      }
+
+      const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
+      const status = hasOpenEnded ? 'pending_review' : 'graded';
+      const isPassed = !hasOpenEnded && percentage >= quiz.passingScore;
+
+      const [inserted] = await tx
+        .insert(quizAttempts)
+        .values({
+          quizId: quiz.id,
+          userId,
+          attemptNumber: pastAttempts.length + 1,
+          score,
+          maxScore,
+          percentage,
+          passed: isPassed,
+          status,
+          answersJson: storedAnswers,
+        })
+        .returning();
+
+      return { attempt: inserted ?? null, passed: isPassed };
+    });
+
+    if (!attempt) {
       return { error: 'MAX_ATTEMPTS_REACHED' as const };
     }
-
-    const questions = await deps.db
-      .select()
-      .from(quizQuestions)
-      .where(eq(quizQuestions.quizId, quiz.id))
-      .orderBy(asc(quizQuestions.questionOrder));
-
-    const questionIds = questions.map((q) => q.id);
-    const options =
-      questionIds.length > 0
-        ? await deps.db
-            .select()
-            .from(quizOptions)
-            .where(inArray(quizOptions.questionId, questionIds))
-        : [];
-
-    const optionMap = new Map(options.map((o) => [o.id, o]));
-    const answerMap = new Map(answers.map((a) => [a.questionId, a]));
-
-    let score = 0;
-    let maxScore = 0;
-    let hasOpenEnded = false;
-    const storedAnswers: StoredAnswer[] = [];
-
-    for (const q of questions) {
-      maxScore += q.points;
-      const ans = answerMap.get(q.id);
-      if (q.questionType === 'open_ended') {
-        hasOpenEnded = true;
-        storedAnswers.push({
-          questionId: q.id,
-          questionType: q.questionType,
-          prompt: q.prompt,
-          maxPoints: q.points,
-          textAnswer: ans?.textAnswer ?? '',
-          awardedPoints: 0,
-          isCorrect: null,
-        });
-      } else {
-        const selected = ans?.selectedOptionId ? optionMap.get(ans.selectedOptionId) : null;
-        const correct = Boolean(selected && selected.questionId === q.id && selected.isCorrect);
-        const awarded = correct ? q.points : 0;
-        score += awarded;
-        storedAnswers.push({
-          questionId: q.id,
-          questionType: q.questionType,
-          prompt: q.prompt,
-          maxPoints: q.points,
-          selectedOptionId: ans?.selectedOptionId ?? null,
-          awardedPoints: awarded,
-          isCorrect: correct,
-        });
-      }
-    }
-
-    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
-    const status = hasOpenEnded ? 'pending_review' : 'graded';
-    const passed = !hasOpenEnded && percentage >= quiz.passingScore;
-
-    const [attempt] = await deps.db
-      .insert(quizAttempts)
-      .values({
-        quizId: quiz.id,
-        userId,
-        attemptNumber: pastAttempts.length + 1,
-        score,
-        maxScore,
-        percentage,
-        passed,
-        status,
-        answersJson: storedAnswers,
-      })
-      .returning();
 
     let certificate = null;
     if (passed) {
@@ -409,7 +420,19 @@ export function registerQuizRoutes(
       }
       const query = request.query as { mode?: string };
       const actor = request.currentUser!;
-      const canEdit = await checkCanEdit(params.data.trainingId, actor.id, actor.role);
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy, status: trainings.status, isPublic: trainings.isPublic })
+        .from(trainings)
+        .where(eq(trainings.id, params.data.trainingId))
+        .limit(1);
+      if (!tr) {
+        return reply.code(404).send({ errorCode: 'TRAINING_NOT_FOUND', message: 'Training not found' });
+      }
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.trainingId, actor.id);
+      if (!canViewTraining(actor.role, actor.id, tr, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
+      const canEdit = canEditTraining(actor.role, actor.id, tr, perm);
       const list = await hydrateQuizList(params.data.trainingId, actor.id, canEdit && query.mode === 'edit');
       return reply.code(200).send({ quizzes: list });
     },
@@ -575,8 +598,18 @@ export function registerQuizRoutes(
       if (!quiz) {
         return reply.code(404).send({ errorCode: 'QUIZ_NOT_FOUND', message: 'Quiz not found' });
       }
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy, status: trainings.status, isPublic: trainings.isPublic })
+        .from(trainings)
+        .where(eq(trainings.id, quiz.trainingId))
+        .limit(1);
+      const actor = request.currentUser!;
+      const perm = tr ? await resolveEffectiveTrainingPermission(deps.db, quiz.trainingId, actor.id) : null;
+      if (!tr || !canViewTraining(actor.role, actor.id, tr, perm) || tr.status !== 'published') {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
 
-      const result = await evaluateAndInsertAttempt(quiz, request.currentUser!.id, body.data.answers);
+      const result = await evaluateAndInsertAttempt(quiz, actor.id, body.data.answers);
       if ('error' in result) {
         return reply.code(400).send({
           errorCode: 'MAX_ATTEMPTS_REACHED',
@@ -598,7 +631,19 @@ export function registerQuizRoutes(
       }
       const query = request.query as { mode?: string };
       const actor = request.currentUser!;
-      const canEdit = await checkCanEdit(params.data.trainingId, actor.id, actor.role);
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy, status: trainings.status, isPublic: trainings.isPublic })
+        .from(trainings)
+        .where(eq(trainings.id, params.data.trainingId))
+        .limit(1);
+      if (!tr) {
+        return reply.code(404).send({ errorCode: 'TRAINING_NOT_FOUND', message: 'Training not found' });
+      }
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.trainingId, actor.id);
+      if (!canViewTraining(actor.role, actor.id, tr, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
+      const canEdit = canEditTraining(actor.role, actor.id, tr, perm);
       const list = await hydrateQuizList(params.data.trainingId, actor.id, canEdit && query.mode === 'edit');
       const primary = list[0];
       if (!primary) {
@@ -724,8 +769,18 @@ export function registerQuizRoutes(
       if (!quiz) {
         return reply.code(404).send({ errorCode: 'QUIZ_NOT_FOUND', message: 'Quiz not found' });
       }
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy, status: trainings.status, isPublic: trainings.isPublic })
+        .from(trainings)
+        .where(eq(trainings.id, quiz.trainingId))
+        .limit(1);
+      const actor = request.currentUser!;
+      const perm = tr ? await resolveEffectiveTrainingPermission(deps.db, quiz.trainingId, actor.id) : null;
+      if (!tr || !canViewTraining(actor.role, actor.id, tr, perm) || tr.status !== 'published') {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
 
-      const result = await evaluateAndInsertAttempt(quiz, request.currentUser!.id, body.data.answers);
+      const result = await evaluateAndInsertAttempt(quiz, actor.id, body.data.answers);
       if ('error' in result) {
         return reply.code(400).send({
           errorCode: 'MAX_ATTEMPTS_REACHED',
@@ -742,10 +797,24 @@ export function registerQuizRoutes(
     page: number;
     pageSize: number;
     search?: string;
+    trainingId?: string;
+    allowedTrainingIds?: string[] | null;
   }) {
+    if (filters.allowedTrainingIds && filters.allowedTrainingIds.length === 0) {
+      return {
+        attempts: [],
+        pagination: { page: filters.page, pageSize: filters.pageSize, total: 0, totalPages: 0 },
+      };
+    }
     const reviewer = alias(user, 'reviewer');
     const conditions = [];
 
+    if (filters.allowedTrainingIds) {
+      conditions.push(inArray(quizzes.trainingId, filters.allowedTrainingIds));
+    }
+    if (filters.trainingId && z.string().uuid().safeParse(filters.trainingId).success) {
+      conditions.push(eq(quizzes.trainingId, filters.trainingId));
+    }
     if (filters.status !== 'all') {
       conditions.push(eq(quizAttempts.status, filters.status));
     }
@@ -819,7 +888,15 @@ export function registerQuizRoutes(
       if (!parsed.success) {
         return reply.code(400).send({ errorCode: 'INVALID_QUERY', message: 'Invalid query params' });
       }
-      const result = await queryQuizAttempts(parsed.data);
+      const actor = request.currentUser!;
+      const allowedTrainingIds =
+        actor.role === 'creator' ? await getManageableTrainingIds(deps.db, actor.id) : null;
+      const rawQuery = request.query as { trainingId?: string };
+      const result = await queryQuizAttempts({
+        ...parsed.data,
+        trainingId: rawQuery.trainingId,
+        allowedTrainingIds,
+      });
       return reply.code(200).send(result);
     },
   );
@@ -828,11 +905,15 @@ export function registerQuizRoutes(
   app.get(
     '/api/v1/quiz-attempts/pending',
     { preHandler: [guards.requireAuth, guards.requireRole(['admin', 'manager', 'creator'])] },
-    async (_request: FastifyRequest, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const actor = request.currentUser!;
+      const allowedTrainingIds =
+        actor.role === 'creator' ? await getManageableTrainingIds(deps.db, actor.id) : null;
       const result = await queryQuizAttempts({
         status: 'pending_review',
         page: 1,
         pageSize: 100,
+        allowedTrainingIds,
       });
       return reply.code(200).send({ attempts: result.attempts });
     },
@@ -866,6 +947,10 @@ export function registerQuizRoutes(
 
       if (!quiz) {
         return reply.code(404).send({ errorCode: 'QUIZ_NOT_FOUND', message: 'Quiz not found' });
+      }
+      const actor = request.currentUser!;
+      if (actor.role === 'creator' && !(await checkCanEdit(quiz.trainingId, actor.id, actor.role))) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
       }
 
       const gradeMap = new Map(body.data.grades.map((g) => [g.questionId, g]));

@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { getPgErrorCode } from '../../db/pg-error.js';
 import type { Database } from '../../db/index.js';
 import {
   account,
@@ -374,9 +375,6 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
-function getPgErrorCode(err: unknown): string | undefined {
-  return err && typeof err === 'object' ? (err as { code?: string }).code : undefined;
-}
 
 export interface UsersRoutesOptions {
   repository?: UsersRepository;
@@ -471,6 +469,16 @@ export function registerUsersRoutes(
 
       const nextHash = await hashFn(parsed.data.newPassword);
       await repo.updateCredentialPasswordHash(request.currentUser!.id, nextHash);
+      if (deps.db && !options?.repository) {
+        const currentSessionId = request.authSession?.id;
+        await deps.db
+          .delete(session)
+          .where(
+            currentSessionId
+              ? and(eq(session.userId, request.currentUser!.id), ne(session.id, currentSessionId))
+              : eq(session.userId, request.currentUser!.id),
+          );
+      }
       return reply.code(200).send({ updated: true });
     },
   );

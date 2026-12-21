@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
+import { resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { Database } from '../../db/index.js';
 import {
   stepAttachments,
@@ -167,23 +168,14 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
     const training = rows[0];
     if (!training) return null;
 
-    const permRows = await db
-      .select({ permission: trainingPermissions.permission })
-      .from(trainingPermissions)
-      .where(
-        and(
-          eq(trainingPermissions.trainingId, trainingId),
-          eq(trainingPermissions.userId, actorId),
-        ),
-      )
-      .limit(1);
+    const permissionLevel = await resolveEffectiveTrainingPermission(db, trainingId, actorId);
 
     return {
       id: training.id,
       createdBy: training.createdBy,
       status: training.status,
       isPublic: training.isPublic,
-      permissionLevel: permRows[0]?.permission ?? null,
+      permissionLevel,
     };
   }
 

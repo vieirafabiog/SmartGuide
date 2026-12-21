@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, ne } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Database } from '../../db/index.js';
+import { isPgUniqueViolation } from '../../db/pg-error.js';
 import {
   account,
   apiKeys,
@@ -117,11 +118,6 @@ const extUpdateUserSchema = z
     { message: 'At least one user field must be provided' },
   );
 
-function isPgUniqueViolation(err: unknown): boolean {
-  return Boolean(
-    err && typeof err === 'object' && (err as { code?: string }).code === '23505',
-  );
-}
 
 function hasForbiddenQueryKey(query: unknown): boolean {
   if (!query || typeof query !== 'object') return false;

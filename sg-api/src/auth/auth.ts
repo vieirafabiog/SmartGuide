@@ -111,6 +111,23 @@ export function createAuth(db: Database, env: AppEnv) {
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          before: async (u) => {
+            const [settings] = await db
+              .select({ allowPublicSignup: schema.instanceSettings.allowPublicSignup })
+              .from(schema.instanceSettings)
+              .where(eq(schema.instanceSettings.id, 1))
+              .limit(1);
+            if (settings && settings.allowPublicSignup === false) {
+              throw new APIError('FORBIDDEN', {
+                message: 'PUBLIC_SIGNUP_DISABLED',
+              });
+            }
+            return { data: u };
+          },
+        },
+      },
       account: {
         create: {
           before: async (acc) => {

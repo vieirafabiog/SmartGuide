@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { isPgUniqueViolation } from '../../db/pg-error.js';
 import type { Database } from '../../db/index.js';
 import { categories } from '../../db/schema/index.js';
 
@@ -34,11 +35,6 @@ const updateCategorySchema = z
     { message: 'At least one category field must be provided' },
   );
 
-function isPgUniqueViolation(err: unknown): boolean {
-  return Boolean(
-    err && typeof err === 'object' && (err as { code?: string }).code === '23505',
-  );
-}
 
 /**
  * Registers single-tenant Categories CRUD routes.

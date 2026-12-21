@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
+import { resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { AppEnv } from '../../config/env.js';
 import type { Database } from '../../db/index.js';
 import {
@@ -129,21 +130,14 @@ async function checkDatabaseMediaAccess(
   if (bucket === 'step-attachments') {
     const rows = await db
       .select({
+        trainingId: trainings.id,
         createdBy: trainings.createdBy,
         status: trainings.status,
         isPublic: trainings.isPublic,
-        permissionLevel: trainingPermissions.permission,
       })
       .from(stepAttachments)
       .innerJoin(trainingSteps, eq(stepAttachments.stepId, trainingSteps.id))
       .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
-      .leftJoin(
-        trainingPermissions,
-        and(
-          eq(trainingPermissions.trainingId, trainings.id),
-          eq(trainingPermissions.userId, user.id),
-        ),
-      )
       .where(
         or(
           eq(stepAttachments.storageKey, key),
@@ -152,48 +146,53 @@ async function checkDatabaseMediaAccess(
       );
 
     if (rows.length === 0) {
-      return user.role === 'creator';
+      return false;
     }
 
-    return rows.some((row) =>
-      canViewTraining(
-        user.role,
-        user.id,
-        { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
-        row.permissionLevel ?? null,
-      ),
-    );
+    for (const row of rows) {
+      const perm = await resolveEffectiveTrainingPermission(db, row.trainingId, user.id);
+      if (
+        canViewTraining(
+          user.role,
+          user.id,
+          { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
+          perm,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   const coverRows = await db
     .select({
+      trainingId: trainings.id,
       createdBy: trainings.createdBy,
       status: trainings.status,
       isPublic: trainings.isPublic,
-      permissionLevel: trainingPermissions.permission,
     })
     .from(trainings)
-    .leftJoin(
-      trainingPermissions,
-      and(
-        eq(trainingPermissions.trainingId, trainings.id),
-        eq(trainingPermissions.userId, user.id),
-      ),
-    )
     .where(or(eq(trainings.coverUrl, mediaUrl), like(trainings.coverUrl, `%${mediaUrl}%`)));
 
   if (coverRows.length === 0) {
-    return user.role === 'creator';
+    return false;
   }
 
-  return coverRows.some((row) =>
-    canViewTraining(
-      user.role,
-      user.id,
-      { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
-      row.permissionLevel ?? null,
-    ),
-  );
+  for (const row of coverRows) {
+    const perm = await resolveEffectiveTrainingPermission(db, row.trainingId, user.id);
+    if (
+      canViewTraining(
+        user.role,
+        user.id,
+        { createdBy: row.createdBy, status: row.status, isPublic: row.isPublic },
+        perm,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -263,22 +262,13 @@ export function registerMediaRoutes(
               message: 'Training not found',
             });
           }
-          const permRows = await deps.db
-            .select({ permission: trainingPermissions.permission })
-            .from(trainingPermissions)
-            .where(
-              and(
-                eq(trainingPermissions.trainingId, query.trainingId),
-                eq(trainingPermissions.userId, actor.id),
-              ),
-            )
-            .limit(1);
+          const actorPerm = await resolveEffectiveTrainingPermission(deps.db, query.trainingId, actor.id);
           if (
             !canEditTraining(
               actor.role,
               actor.id,
               { createdBy: target.createdBy },
-              permRows[0]?.permission ?? null,
+              actorPerm,
             )
           ) {
             return reply.code(403).send({
@@ -329,6 +319,7 @@ export function registerMediaRoutes(
           },
           {
             allowDocuments: requestedBucket === 'step-attachments',
+            allowVideos: requestedBucket === 'step-attachments',
           },
         );
 

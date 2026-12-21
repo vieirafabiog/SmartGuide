@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
 import { notifications } from '../../db/schema/index.js';
 import { sendWebPushToUsers } from './push.service.js';
@@ -44,14 +44,20 @@ export async function createNotifications(
 }
 
 export async function listUserNotifications(db: Database, userId: string, limit = 30) {
-  const rows = await db
-    .select()
-    .from(notifications)
-    .where(eq(notifications.userId, userId))
-    .orderBy(desc(notifications.createdAt))
-    .limit(limit);
+  const [rows, unreadRows] = await Promise.all([
+    db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.userId, userId))
+      .orderBy(desc(notifications.createdAt))
+      .limit(limit),
+    db
+      .select({ total: count() })
+      .from(notifications)
+      .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false))),
+  ]);
 
-  const unreadCount = rows.filter((r) => !r.isRead).length;
+  const unreadCount = Number(unreadRows[0]?.total ?? 0);
   return { notifications: rows, unreadCount };
 }
 

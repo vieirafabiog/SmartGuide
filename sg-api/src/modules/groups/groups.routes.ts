@@ -135,6 +135,12 @@ export function registerGroupRoutes(
             message: 'A group with this name already exists',
           });
         }
+        if (pgCode === '23503') {
+          return reply.code(400).send({
+            errorCode: 'INVALID_MANAGER',
+            message: 'Specified manager user does not exist',
+          });
+        }
         throw err;
       }
     },
@@ -185,6 +191,12 @@ export function registerGroupRoutes(
             message: 'A group with this name already exists',
           });
         }
+        if (pgCode === '23503') {
+          return reply.code(400).send({
+            errorCode: 'INVALID_MANAGER',
+            message: 'Specified manager user does not exist',
+          });
+        }
         throw err;
       }
     },
@@ -218,6 +230,23 @@ export function registerGroupRoutes(
       const params = groupIdParamSchema.safeParse(request.params);
       if (!params.success) {
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid ID' });
+      }
+
+      const [groupRow] = await deps.db
+        .select({ id: groups.id, managerId: groups.managerId })
+        .from(groups)
+        .where(eq(groups.id, params.data.id))
+        .limit(1);
+
+      if (!groupRow) {
+        return reply.code(404).send({ errorCode: 'GROUP_NOT_FOUND', message: 'Group not found' });
+      }
+      const actor = request.currentUser!;
+      if (actor.role === 'manager' && groupRow.managerId !== actor.id) {
+        return reply.code(403).send({
+          errorCode: 'FORBIDDEN',
+          message: 'Only administrators or the group manager can view members',
+        });
       }
 
       const members = await deps.db
@@ -274,14 +303,17 @@ export function registerGroupRoutes(
         .from(user)
         .where(inArray(user.id, body.data.userIds));
 
+      let added = 0;
       if (validUsers.length > 0) {
-        await deps.db
+        const inserted = await deps.db
           .insert(userGroups)
           .values(validUsers.map((u) => ({ groupId: groupRow.id, userId: u.id })))
-          .onConflictDoNothing();
+          .onConflictDoNothing()
+          .returning({ userId: userGroups.userId });
+        added = inserted.length;
       }
 
-      return reply.code(200).send({ added: validUsers.length });
+      return reply.code(200).send({ added });
     },
   );
 

@@ -12,6 +12,8 @@ import {
   stepQuestions,
   trainingAcknowledgements,
   trainingAssignments,
+  trainingGroupPermissions,
+  trainingPermissions,
   trainingProgress,
   trainingReviews,
   trainings,
@@ -90,7 +92,7 @@ export function registerAnalyticsAndSearchRoutes(
           .select({ trainingId: trainingReviews.trainingId, rating: trainingReviews.rating })
           .from(trainingReviews),
         deps.db
-          .select({ id: stepQuestions.id, status: stepQuestions.status })
+          .select({ id: stepQuestions.id, status: stepQuestions.status, userId: stepQuestions.userId })
           .from(stepQuestions),
       ]);
 
@@ -163,8 +165,10 @@ export function registerAnalyticsAndSearchRoutes(
             )
           : 0;
 
-      // Unanswered Q&A questions (formal step_questions)
-      const unansweredQuestions = allQuestions.filter((q) => q.status === 'pending').length;
+      // Unanswered Q&A questions (formal step_questions), scoped by group if filtered
+      const unansweredQuestions = allQuestions.filter(
+        (q) => q.status === 'pending' && (!scopedUserIds || scopedUserIds.has(q.userId)),
+      ).length;
 
       // Department compliance & overdue items
       const now = Date.now();
@@ -496,20 +500,66 @@ export function registerAnalyticsAndSearchRoutes(
       const pattern = `%${parsed.data.q}%`;
       const actor = request.currentUser!;
 
+      let visibilityCond;
+      if (actor.role !== 'admin') {
+        const [directPerms, userGroupRows] = await Promise.all([
+          deps.db
+            .select({ trainingId: trainingPermissions.trainingId })
+            .from(trainingPermissions)
+            .where(eq(trainingPermissions.userId, actor.id)),
+          deps.db
+            .select({ groupId: userGroups.groupId })
+            .from(userGroups)
+            .where(eq(userGroups.userId, actor.id)),
+        ]);
+        const groupIds = userGroupRows.map((g) => g.groupId);
+        const [groupPerms, directAssigns, groupAssigns] = await Promise.all([
+          groupIds.length > 0
+            ? deps.db
+                .select({ trainingId: trainingGroupPermissions.trainingId })
+                .from(trainingGroupPermissions)
+                .where(inArray(trainingGroupPermissions.groupId, groupIds))
+            : Promise.resolve([]),
+          deps.db
+            .select({ trainingId: trainingAssignments.trainingId })
+            .from(trainingAssignments)
+            .where(and(eq(trainingAssignments.targetType, 'user'), eq(trainingAssignments.targetUserId, actor.id))),
+          groupIds.length > 0
+            ? deps.db
+                .select({ trainingId: trainingAssignments.trainingId })
+                .from(trainingAssignments)
+                .where(and(eq(trainingAssignments.targetType, 'group'), inArray(trainingAssignments.targetGroupId, groupIds)))
+            : Promise.resolve([]),
+        ]);
+        const sharedIds = Array.from(
+          new Set([
+            ...directPerms.map((r) => r.trainingId),
+            ...groupPerms.map((r) => r.trainingId),
+            ...directAssigns.map((r) => r.trainingId),
+            ...groupAssigns.map((r) => r.trainingId),
+          ]),
+        );
+
+        const publicPublished = and(eq(trainings.status, 'published'), eq(trainings.isPublic, true));
+        const ownCreated = eq(trainings.createdBy, actor.id);
+        visibilityCond =
+          sharedIds.length > 0
+            ? or(publicPublished, ownCreated, and(inArray(trainings.id, sharedIds), eq(trainings.status, 'published')))
+            : or(publicPublished, ownCreated);
+      }
+
+      const trainingSearchCond = or(ilike(trainings.title, pattern), ilike(trainings.description, pattern));
       const matchedTrainings = await deps.db
         .select({
           id: trainings.id,
           title: trainings.title,
-          description: trainings.description,
           status: trainings.status,
-          isPublic: trainings.isPublic,
         })
         .from(trainings)
-        .where(
-          or(ilike(trainings.title, pattern), ilike(trainings.description, pattern)),
-        )
+        .where(visibilityCond ? and(trainingSearchCond, visibilityCond) : trainingSearchCond)
         .limit(parsed.data.limit);
 
+      const stepSearchCond = or(ilike(trainingSteps.title, pattern), ilike(trainingSteps.content, pattern));
       const matchedSteps = await deps.db
         .select({
           stepId: trainingSteps.id,
@@ -517,35 +567,15 @@ export function registerAnalyticsAndSearchRoutes(
           stepOrder: trainingSteps.stepOrder,
           trainingId: trainings.id,
           trainingTitle: trainings.title,
-          status: trainings.status,
-          isPublic: trainings.isPublic,
         })
         .from(trainingSteps)
         .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
-        .where(or(ilike(trainingSteps.title, pattern), ilike(trainingSteps.content, pattern)))
+        .where(visibilityCond ? and(stepSearchCond, visibilityCond) : stepSearchCond)
         .limit(parsed.data.limit);
 
-      const canSeeAll = actor.role === 'admin' || actor.role === 'creator';
-      const visibleTrainings = canSeeAll
-        ? matchedTrainings
-        : matchedTrainings.filter((t) => t.status === 'published' && t.isPublic);
-      const visibleSteps = canSeeAll
-        ? matchedSteps
-        : matchedSteps.filter((s) => s.status === 'published' && s.isPublic);
-
       return reply.code(200).send({
-        trainings: visibleTrainings.map((t) => ({
-          id: t.id,
-          title: t.title,
-          status: t.status,
-        })),
-        steps: visibleSteps.map((s) => ({
-          stepId: s.stepId,
-          stepTitle: s.stepTitle,
-          stepOrder: s.stepOrder,
-          trainingId: s.trainingId,
-          trainingTitle: s.trainingTitle,
-        })),
+        trainings: matchedTrainings,
+        steps: matchedSteps,
       });
     },
   );

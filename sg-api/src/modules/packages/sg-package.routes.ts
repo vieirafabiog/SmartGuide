@@ -8,7 +8,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
-import { canEditTraining, canManageTrainingOwnership } from '../../auth/permissions.js';
+import { canEditTraining, canManageTrainingOwnership, canViewTraining } from '../../auth/permissions.js';
+import { getManageableTrainingIds, resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
+import { isPgForeignKeyViolation } from '../../db/pg-error.js';
+import { MediaValidationError, validateMediaBuffer } from '../../security/file-validator.js';
+import { sanitizeRichTextHtml } from '../../security/html-sanitizer.js';
 import type { Database } from '../../db/index.js';
 import {
   ATTACHMENT_TYPES,
@@ -435,7 +439,35 @@ export function registerPackageAndComplianceRoutes(
         // Check if ZIP magic bytes (PK..) or raw JSON
         if (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b) {
           try {
-            extractedFiles = unzipSync(new Uint8Array(buf));
+            let entryCount = 0;
+            let totalUncompressed = 0;
+            const MAX_ENTRIES = 200;
+            const MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
+            let unsafeArchive = false;
+
+            extractedFiles = unzipSync(new Uint8Array(buf), {
+              filter(entry) {
+                entryCount += 1;
+                totalUncompressed += entry.originalSize || 0;
+                if (
+                  entryCount > MAX_ENTRIES ||
+                  totalUncompressed > MAX_UNCOMPRESSED_BYTES ||
+                  entry.name.includes('..') ||
+                  entry.name.startsWith('/') ||
+                  entry.name.includes('\\')
+                ) {
+                  unsafeArchive = true;
+                  return false;
+                }
+                return true;
+              },
+            });
+            if (unsafeArchive) {
+              return reply.code(400).send({
+                errorCode: 'INVALID_SG_PACKAGE',
+                message: 'Pacote .sg rejeitado por exceder os limites de segurança.',
+              });
+            }
             const manifestBytes = extractedFiles['manifest.json'];
             if (!manifestBytes) {
               return reply.code(400).send({
@@ -474,22 +506,40 @@ export function registerPackageAndComplianceRoutes(
 
       const data = parsed.data;
       const actor = request.currentUser!;
+      const uploadedObjects: Array<{ bucket: 'training-covers' | 'step-attachments'; key: string }> = [];
+      const mediaLimits = {
+        maxImageBytes: 15 * 1024 * 1024,
+        maxVideoBytes: 150 * 1024 * 1024,
+        maxDocumentBytes: 30 * 1024 * 1024,
+      };
 
-      // Upload embedded cover if present
+      // Validate & upload embedded cover if present
       let uploadedCoverUrl: string | null = null;
       if (deps.storage && data.training.coverArchivePath) {
         const coverBytes = extractedFiles[data.training.coverArchivePath];
         if (coverBytes && coverBytes.byteLength > 0) {
-          const ext = extname(data.training.coverArchivePath) || '.jpg';
-          const key = `sg-import-${randomUUID()}${ext}`;
-          await deps.storage.putObject({
-            bucket: 'training-covers',
-            key,
-            body: Buffer.from(coverBytes),
-            contentType: data.training.coverMimeType || 'image/jpeg',
-            contentLength: coverBytes.byteLength,
-          });
-          uploadedCoverUrl = `/api/v1/media/training-covers/${key}`;
+          try {
+            const validatedCover = await validateMediaBuffer(
+              Buffer.from(coverBytes),
+              data.training.coverArchivePath,
+              mediaLimits,
+              { allowDocuments: false, allowVideos: false },
+            );
+            const ext = extname(validatedCover.sanitizedFileName) || '.jpg';
+            const key = `sg-import-${randomUUID()}${ext}`;
+            await deps.storage.putObject({
+              bucket: 'training-covers',
+              key,
+              body: Buffer.from(coverBytes),
+              contentType: validatedCover.mimeType,
+              contentLength: coverBytes.byteLength,
+            });
+            uploadedObjects.push({ bucket: 'training-covers', key });
+            uploadedCoverUrl = `/api/v1/media/training-covers/${key}`;
+          } catch (err) {
+            const msg = err instanceof MediaValidationError ? err.message : 'Capa inválida no pacote .sg.';
+            return reply.code(400).send({ errorCode: 'INVALID_SG_MEDIA', message: msg });
+          }
         }
       }
 
@@ -500,121 +550,142 @@ export function registerPackageAndComplianceRoutes(
             ? [data.quiz]
             : [];
 
-      const created = await deps.db.transaction(async (tx) => {
-        const [tr] = await tx
-          .insert(trainings)
-          .values({
-            title: data.training.title,
-            description: data.training.description,
-            coverUrl: uploadedCoverUrl,
-            level: data.training.level,
-            estimatedMinutes: data.training.estimatedMinutes ?? null,
-            certificateEnabled: data.training.certificateEnabled,
-            validityDays: data.training.validityDays ?? null,
-            requireAcknowledgement: data.training.requireAcknowledgement,
-            tags: data.training.tags,
-            status: 'draft',
-            isPublic: false,
-            createdBy: actor.id,
-          })
-          .returning();
-
-        const insertedSteps: Array<typeof trainingSteps.$inferSelect> = [];
-        for (let idx = 0; idx < data.steps.length; idx += 1) {
-          const s = data.steps[idx]!;
-          const [insertedStep] = await tx
-            .insert(trainingSteps)
+      let created: typeof trainings.$inferSelect;
+      try {
+        created = await deps.db.transaction(async (tx) => {
+          const [tr] = await tx
+            .insert(trainings)
             .values({
-              trainingId: tr!.id,
-              title: s.title,
-              content: s.content,
-              stepOrder: s.stepOrder ?? idx,
+              title: data.training.title,
+              description: sanitizeRichTextHtml(data.training.description),
+              coverUrl: uploadedCoverUrl,
+              level: data.training.level,
+              estimatedMinutes: data.training.estimatedMinutes ?? null,
+              certificateEnabled: data.training.certificateEnabled,
+              validityDays: data.training.validityDays ?? null,
+              requireAcknowledgement: data.training.requireAcknowledgement,
+              tags: data.training.tags,
+              status: 'draft',
+              isPublic: false,
+              createdBy: actor.id,
             })
             .returning();
-          insertedSteps.push(insertedStep!);
 
-          // Upload embedded step attachments
-          if (deps.storage && s.attachments && s.attachments.length > 0) {
-            for (let aIdx = 0; aIdx < s.attachments.length; aIdx += 1) {
-              const att = s.attachments[aIdx]!;
-              if (!att.archivePath) continue;
-              const fileBytes = extractedFiles[att.archivePath];
-              if (!fileBytes || fileBytes.byteLength === 0) continue;
+          const insertedSteps: Array<typeof trainingSteps.$inferSelect> = [];
+          for (let idx = 0; idx < data.steps.length; idx += 1) {
+            const s = data.steps[idx]!;
+            const [insertedStep] = await tx
+              .insert(trainingSteps)
+              .values({
+                trainingId: tr!.id,
+                title: s.title,
+                content: sanitizeRichTextHtml(s.content),
+                stepOrder: s.stepOrder ?? idx,
+              })
+              .returning();
+            insertedSteps.push(insertedStep!);
 
-              const ext = extname(att.fileName) || '.bin';
-              const storageKey = `${tr!.id}/${insertedStep!.id}/${randomUUID()}${ext}`;
-              await deps.storage.putObject({
-                bucket: 'step-attachments',
-                key: storageKey,
-                body: Buffer.from(fileBytes),
-                contentType: att.mimeType || 'application/octet-stream',
-                contentLength: fileBytes.byteLength,
-              });
-              await tx.insert(stepAttachments).values({
-                stepId: insertedStep!.id,
-                fileName: att.fileName,
-                storageKey,
-                fileUrl: `/api/v1/media/step-attachments/${storageKey}`,
-                fileType: att.fileType,
-                mimeType: att.mimeType,
-                fileSize: fileBytes.byteLength,
-                attOrder: att.attOrder ?? aIdx,
-              });
+            // Validate & upload embedded step attachments
+            if (deps.storage && s.attachments && s.attachments.length > 0) {
+              for (let aIdx = 0; aIdx < s.attachments.length; aIdx += 1) {
+                const att = s.attachments[aIdx]!;
+                if (!att.archivePath) continue;
+                const fileBytes = extractedFiles[att.archivePath];
+                if (!fileBytes || fileBytes.byteLength === 0) continue;
+
+                const validatedAtt = await validateMediaBuffer(
+                  Buffer.from(fileBytes),
+                  att.fileName,
+                  mediaLimits,
+                  { allowDocuments: true, allowVideos: true },
+                );
+
+                const ext = extname(validatedAtt.sanitizedFileName) || '.bin';
+                const storageKey = `${tr!.id}/${insertedStep!.id}/${randomUUID()}${ext}`;
+                await deps.storage.putObject({
+                  bucket: 'step-attachments',
+                  key: storageKey,
+                  body: Buffer.from(fileBytes),
+                  contentType: validatedAtt.mimeType,
+                  contentLength: fileBytes.byteLength,
+                });
+                uploadedObjects.push({ bucket: 'step-attachments', key: storageKey });
+                await tx.insert(stepAttachments).values({
+                  stepId: insertedStep!.id,
+                  fileName: validatedAtt.sanitizedFileName,
+                  storageKey,
+                  fileUrl: `/api/v1/media/step-attachments/${storageKey}`,
+                  fileType: validatedAtt.fileType,
+                  mimeType: validatedAtt.mimeType,
+                  fileSize: fileBytes.byteLength,
+                  attOrder: att.attOrder ?? aIdx,
+                });
+              }
             }
           }
-        }
 
-        for (let qIdx = 0; qIdx < quizzesToCreate.length; qIdx += 1) {
-          const quizDef = quizzesToCreate[qIdx]!;
-          if (quizDef.questions.length === 0) continue;
-          const afterStep =
-            quizDef.afterStepIndex !== null && quizDef.afterStepIndex !== undefined
-              ? insertedSteps[quizDef.afterStepIndex]
-              : null;
+          for (let qIdx = 0; qIdx < quizzesToCreate.length; qIdx += 1) {
+            const quizDef = quizzesToCreate[qIdx]!;
+            if (quizDef.questions.length === 0) continue;
+            const afterStep =
+              quizDef.afterStepIndex !== null && quizDef.afterStepIndex !== undefined
+                ? insertedSteps[quizDef.afterStepIndex]
+                : null;
 
-          const [q] = await tx
-            .insert(quizzes)
-            .values({
-              trainingId: tr!.id,
-              afterStepId: afterStep?.id ?? null,
-              quizOrder: quizDef.quizOrder ?? qIdx,
-              title: quizDef.title,
-              description: quizDef.description,
-              passingScore: quizDef.passingScore,
-              maxAttempts: quizDef.maxAttempts ?? null,
-              randomizeQuestions: quizDef.randomizeQuestions,
-              isRequired: quizDef.isRequired,
-            })
-            .returning();
-
-          for (let i = 0; i < quizDef.questions.length; i += 1) {
-            const qItem = quizDef.questions[i]!;
-            const [insertedQ] = await tx
-              .insert(quizQuestions)
+            const [q] = await tx
+              .insert(quizzes)
               .values({
-                quizId: q!.id,
-                questionType: qItem.questionType,
-                prompt: qItem.prompt,
-                points: qItem.points,
-                questionOrder: i,
+                trainingId: tr!.id,
+                afterStepId: afterStep?.id ?? null,
+                quizOrder: quizDef.quizOrder ?? qIdx,
+                title: quizDef.title,
+                description: quizDef.description,
+                passingScore: quizDef.passingScore,
+                maxAttempts: quizDef.maxAttempts ?? null,
+                randomizeQuestions: quizDef.randomizeQuestions,
+                isRequired: quizDef.isRequired,
               })
               .returning();
 
-            if (qItem.questionType !== 'open_ended' && qItem.options.length > 0) {
-              await tx.insert(quizOptions).values(
-                qItem.options.map((o, oIdx) => ({
-                  questionId: insertedQ!.id,
-                  label: o.label,
-                  isCorrect: o.isCorrect,
-                  optionOrder: oIdx,
-                })),
-              );
+            for (let i = 0; i < quizDef.questions.length; i += 1) {
+              const qItem = quizDef.questions[i]!;
+              const [insertedQ] = await tx
+                .insert(quizQuestions)
+                .values({
+                  quizId: q!.id,
+                  questionType: qItem.questionType,
+                  prompt: qItem.prompt,
+                  points: qItem.points,
+                  questionOrder: i,
+                })
+                .returning();
+
+              if (qItem.questionType !== 'open_ended' && qItem.options.length > 0) {
+                await tx.insert(quizOptions).values(
+                  qItem.options.map((o, oIdx) => ({
+                    questionId: insertedQ!.id,
+                    label: o.label,
+                    isCorrect: o.isCorrect,
+                    optionOrder: oIdx,
+                  })),
+                );
+              }
             }
           }
-        }
 
-        return tr!;
-      });
+          return tr!;
+        });
+      } catch (err) {
+        if (deps.storage && uploadedObjects.length > 0) {
+          for (const obj of uploadedObjects) {
+            await deps.storage.deleteObject(obj.bucket, obj.key).catch(() => {});
+          }
+        }
+        if (err instanceof MediaValidationError) {
+          return reply.code(err.statusCode).send({ errorCode: err.errorCode, message: err.message });
+        }
+        throw err;
+      }
 
       return reply.code(201).send({ training: created });
     },
@@ -797,7 +868,7 @@ export function registerPackageAndComplianceRoutes(
           .update(trainings)
           .set({
             title: snap.title,
-            description: snap.description,
+            description: sanitizeRichTextHtml(snap.description ?? ''),
             level: snap.level ?? 'beginner',
             estimatedMinutes: snap.estimatedMinutes ?? null,
             certificateEnabled: snap.certificateEnabled ?? true,
@@ -811,15 +882,70 @@ export function registerPackageAndComplianceRoutes(
           .where(eq(trainings.id, params.data.id));
 
         await tx.delete(trainingSteps).where(eq(trainingSteps.trainingId, params.data.id));
+        const restoredStepsByOrder = new Map<number, string>();
         if (Array.isArray(snap.steps) && snap.steps.length > 0) {
-          await tx.insert(trainingSteps).values(
-            snap.steps.map((s, idx) => ({
-              trainingId: params.data.id,
-              title: s.title,
-              content: s.content ?? '',
-              stepOrder: s.stepOrder ?? idx,
-            })),
-          );
+          const inserted = await tx
+            .insert(trainingSteps)
+            .values(
+              snap.steps.map((s, idx) => ({
+                trainingId: params.data.id,
+                title: s.title,
+                content: sanitizeRichTextHtml(s.content ?? ''),
+                stepOrder: s.stepOrder ?? idx,
+              })),
+            )
+            .returning({ id: trainingSteps.id, stepOrder: trainingSteps.stepOrder });
+          for (const st of inserted) {
+            restoredStepsByOrder.set(st.stepOrder, st.id);
+          }
+        }
+
+        if (Array.isArray(snap.quizzes) && snap.quizzes.length > 0) {
+          await tx.delete(quizzes).where(eq(quizzes.trainingId, params.data.id));
+          for (let qIdx = 0; qIdx < snap.quizzes.length; qIdx += 1) {
+            const qz = snap.quizzes[qIdx]!;
+            const afterStepId =
+              qz.afterStepOrder !== null && qz.afterStepOrder !== undefined
+                ? (restoredStepsByOrder.get(qz.afterStepOrder) ?? null)
+                : null;
+            const [insertedQuiz] = await tx
+              .insert(quizzes)
+              .values({
+                trainingId: params.data.id,
+                afterStepId,
+                quizOrder: qz.quizOrder ?? qIdx,
+                title: qz.title,
+                description: qz.description ?? '',
+                passingScore: qz.passingScore ?? 70,
+                maxAttempts: qz.maxAttempts ?? null,
+                randomizeQuestions: qz.randomizeQuestions ?? false,
+                isRequired: qz.isRequired ?? true,
+              })
+              .returning();
+            for (let i = 0; i < (qz.questions ?? []).length; i += 1) {
+              const qq = qz.questions[i]!;
+              const [insertedQ] = await tx
+                .insert(quizQuestions)
+                .values({
+                  quizId: insertedQuiz!.id,
+                  questionType: qq.questionType,
+                  prompt: qq.prompt,
+                  points: qq.points ?? 1,
+                  questionOrder: i,
+                })
+                .returning();
+              if (qq.questionType !== 'open_ended' && Array.isArray(qq.options) && qq.options.length > 0) {
+                await tx.insert(quizOptions).values(
+                  qq.options.map((o, oIdx) => ({
+                    questionId: insertedQ!.id,
+                    label: o.label,
+                    isCorrect: o.isCorrect,
+                    optionOrder: oIdx,
+                  })),
+                );
+              }
+            }
+          }
         }
       });
 
@@ -872,6 +998,21 @@ export function registerPackageAndComplianceRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const params = trainingIdParamSchema.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy, status: trainings.status, isPublic: trainings.isPublic })
+        .from(trainings)
+        .where(eq(trainings.id, params.data.id))
+        .limit(1);
+      if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.id, actor.id);
+      const allowed =
+        tr.status === 'published'
+          ? canViewTraining(actor.role, actor.id, tr, perm)
+          : canEditTraining(actor.role, actor.id, tr, perm);
+      if (!allowed) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
       const publisher = alias(user, 'publisher');
       const rows = await deps.db
         .select({
@@ -899,11 +1040,23 @@ export function registerPackageAndComplianceRoutes(
       const params = trainingIdParamSchema.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
       const [tr] = await deps.db
-        .select({ id: trainings.id, version: trainings.version, requireAcknowledgement: trainings.requireAcknowledgement })
+        .select({
+          id: trainings.id,
+          createdBy: trainings.createdBy,
+          status: trainings.status,
+          isPublic: trainings.isPublic,
+          version: trainings.version,
+          requireAcknowledgement: trainings.requireAcknowledgement,
+        })
         .from(trainings)
         .where(eq(trainings.id, params.data.id))
         .limit(1);
       if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, tr.id, actor.id);
+      if (!canViewTraining(actor.role, actor.id, tr, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
 
       const [ack] = await deps.db
         .select({ acknowledgedAt: trainingAcknowledgements.acknowledgedAt })
@@ -934,11 +1087,22 @@ export function registerPackageAndComplianceRoutes(
       const params = trainingIdParamSchema.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
       const [tr] = await deps.db
-        .select({ id: trainings.id, version: trainings.version })
+        .select({
+          id: trainings.id,
+          createdBy: trainings.createdBy,
+          status: trainings.status,
+          isPublic: trainings.isPublic,
+          version: trainings.version,
+        })
         .from(trainings)
         .where(eq(trainings.id, params.data.id))
         .limit(1);
       if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, tr.id, actor.id);
+      if (!canViewTraining(actor.role, actor.id, tr, perm) || tr.status !== 'published') {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
 
       await deps.db
         .insert(trainingAcknowledgements)
@@ -974,6 +1138,17 @@ export function registerPackageAndComplianceRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const params = trainingIdParamSchema.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy })
+        .from(trainings)
+        .where(eq(trainings.id, params.data.id))
+        .limit(1);
+      if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.id, actor.id);
+      if (!canManageTrainingOwnership(actor.role, actor.id, tr, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
       const rows = await deps.db
         .select({
           id: trainingGroupPermissions.id,
@@ -1006,20 +1181,29 @@ export function registerPackageAndComplianceRoutes(
         .where(eq(trainings.id, params.data.id))
         .limit(1);
       if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
-      if (!canManageTrainingOwnership(request.currentUser!.role, request.currentUser!.id, tr, null)) {
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.id, actor.id);
+      if (!canManageTrainingOwnership(actor.role, actor.id, tr, perm)) {
         return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
       }
-      await deps.db
-        .insert(trainingGroupPermissions)
-        .values({
-          trainingId: params.data.id,
-          groupId: body.data.groupId,
-          permission: body.data.permission,
-        })
-        .onConflictDoUpdate({
-          target: [trainingGroupPermissions.trainingId, trainingGroupPermissions.groupId],
-          set: { permission: body.data.permission },
-        });
+      try {
+        await deps.db
+          .insert(trainingGroupPermissions)
+          .values({
+            trainingId: params.data.id,
+            groupId: body.data.groupId,
+            permission: body.data.permission,
+          })
+          .onConflictDoUpdate({
+            target: [trainingGroupPermissions.trainingId, trainingGroupPermissions.groupId],
+            set: { permission: body.data.permission },
+          });
+      } catch (err) {
+        if (isPgForeignKeyViolation(err)) {
+          return reply.code(404).send({ errorCode: 'GROUP_NOT_FOUND', message: 'Group not found' });
+        }
+        throw err;
+      }
       return reply.code(200).send({ ok: true });
     },
   );
@@ -1030,6 +1214,17 @@ export function registerPackageAndComplianceRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const params = groupPermParamSchema.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ errorCode: 'INVALID_ID', message: 'Invalid ID' });
+      const [tr] = await deps.db
+        .select({ createdBy: trainings.createdBy })
+        .from(trainings)
+        .where(eq(trainings.id, params.data.id))
+        .limit(1);
+      if (!tr) return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Not found' });
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, params.data.id, actor.id);
+      if (!canManageTrainingOwnership(actor.role, actor.id, tr, perm)) {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
       await deps.db
         .delete(trainingGroupPermissions)
         .where(
@@ -1050,6 +1245,15 @@ export function registerPackageAndComplianceRoutes(
       const q = request.query as { status?: string; search?: string; trainingId?: string };
       const search = q.search?.trim();
       const conditions = [isNull(stepComments.parentId)];
+      const actor = request.currentUser!;
+
+      if (actor.role === 'creator') {
+        const manageableIds = await getManageableTrainingIds(deps.db, actor.id);
+        if (manageableIds.length === 0) {
+          return reply.code(200).send({ items: [] });
+        }
+        conditions.push(inArray(stepComments.trainingId, manageableIds));
+      }
 
       if (q.trainingId && z.string().uuid().safeParse(q.trainingId).success) {
         conditions.push(eq(stepComments.trainingId, q.trainingId));
@@ -1140,10 +1344,57 @@ export function registerPackageAndComplianceRoutes(
       if (!parsed.success) {
         return reply.code(400).send({ errorCode: 'INVALID_REQUEST', message: 'Invalid sync payload' });
       }
-      const userId = request.currentUser!.id;
+      const actor = request.currentUser!;
+      const userId = actor.id;
       const touchedTrainings = new Set<string>();
+      const accessCache = new Map<string, boolean>();
 
       for (const item of parsed.data.items) {
+        let canSync = accessCache.get(item.trainingId);
+        if (canSync === undefined) {
+          const [tr] = await deps.db
+            .select({
+              createdBy: trainings.createdBy,
+              status: trainings.status,
+              isPublic: trainings.isPublic,
+            })
+            .from(trainings)
+            .where(eq(trainings.id, item.trainingId))
+            .limit(1);
+          if (!tr) {
+            canSync = false;
+          } else {
+            const perm = await resolveEffectiveTrainingPermission(deps.db, item.trainingId, userId);
+            canSync =
+              canViewTraining(actor.role, userId, tr, perm) &&
+              (tr.status === 'published' || canEditTraining(actor.role, userId, tr, perm));
+          }
+          accessCache.set(item.trainingId, canSync);
+        }
+        if (!canSync) {
+          return reply.code(403).send({
+            errorCode: 'FORBIDDEN',
+            message: 'You do not have permission to sync progress for this training',
+          });
+        }
+
+        const [stepMatch] = await deps.db
+          .select({ id: trainingSteps.id })
+          .from(trainingSteps)
+          .where(
+            and(
+              eq(trainingSteps.id, item.stepId),
+              eq(trainingSteps.trainingId, item.trainingId),
+            ),
+          )
+          .limit(1);
+        if (!stepMatch) {
+          return reply.code(400).send({
+            errorCode: 'INVALID_STEP',
+            message: 'Step does not belong to the specified training',
+          });
+        }
+
         touchedTrainings.add(item.trainingId);
         await deps.db
           .insert(trainingProgress)

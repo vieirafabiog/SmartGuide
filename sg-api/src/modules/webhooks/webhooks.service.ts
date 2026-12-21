@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
 import { webhooks, type WebhookEvent } from '../../db/schema/index.js';
+import { assertSafeWebhookUrl } from '../../security/ssrf.js';
 
 /**
  * Dispatches HMAC-SHA256 signed webhook events asynchronously (fire-and-forget, never blocks API).
@@ -27,6 +28,11 @@ export async function dispatchWebhookEvent(
     });
 
     for (const hook of matching) {
+      try {
+        await assertSafeWebhookUrl(hook.url);
+      } catch {
+        continue;
+      }
       const signature = createHmac('sha256', hook.secret).update(bodyStr).digest('hex');
       fetch(hook.url, {
         method: 'POST',

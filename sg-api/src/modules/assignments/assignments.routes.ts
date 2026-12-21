@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { isPgForeignKeyViolation } from '../../db/pg-error.js';
 import type { Database } from '../../db/index.js';
 import {
   ASSIGNMENT_TARGET_TYPES,
@@ -175,7 +176,7 @@ export function registerAssignmentRoutes(
         completedStepsMap.set(p.trainingId, (completedStepsMap.get(p.trainingId) ?? 0) + 1);
       }
 
-      // Quizzes & attempts
+      // Quizzes & attempts (support multiple quizzes per training)
       const quizRows = await deps.db
         .select({
           id: quizzes.id,
@@ -184,7 +185,12 @@ export function registerAssignmentRoutes(
         })
         .from(quizzes)
         .where(inArray(quizzes.trainingId, trainingIds));
-      const quizByTraining = new Map(quizRows.map((q) => [q.trainingId, q]));
+      const quizzesByTraining = new Map<string, typeof quizRows>();
+      for (const q of quizRows) {
+        const list = quizzesByTraining.get(q.trainingId) ?? [];
+        list.push(q);
+        quizzesByTraining.set(q.trainingId, list);
+      }
       const quizIds = quizRows.map((q) => q.id);
 
       const attemptRows =
@@ -222,20 +228,24 @@ export function registerAssignmentRoutes(
       const items = Array.from(byTraining.values())
         .map((a) => {
           const t = trainingMap.get(a.trainingId);
-          if (!t || t.status === 'archived') return null;
+          if (!t || t.status !== 'published') return null;
 
           const totalSteps = totalStepsMap.get(t.id) ?? 0;
           const completedSteps = Math.min(completedStepsMap.get(t.id) ?? 0, totalSteps);
           const progressPercent =
             totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
 
-          const quiz = quizByTraining.get(t.id);
-          const hasQuiz = Boolean(quiz);
-          const quizPassed = quiz ? quizPassedSet.has(quiz.id) : false;
-          const quizPendingReview = quiz ? quizPendingSet.has(quiz.id) : false;
+          const tQuizzes = quizzesByTraining.get(t.id) ?? [];
+          const hasQuiz = tQuizzes.length > 0;
+          const requiredQuizzes = tQuizzes.filter((q) => q.isRequired);
+          const quizPassed =
+            requiredQuizzes.length > 0
+              ? requiredQuizzes.every((q) => quizPassedSet.has(q.id))
+              : tQuizzes.some((q) => quizPassedSet.has(q.id));
+          const quizPendingReview = tQuizzes.some((q) => quizPendingSet.has(q.id));
 
           const stepsDone = totalSteps > 0 ? completedSteps >= totalSteps : true;
-          const quizDone = !quiz || !quiz.isRequired || quizPassed;
+          const quizDone = requiredQuizzes.every((q) => quizPassedSet.has(q.id));
           const isCompleted = (totalSteps > 0 || hasQuiz) && stepsDone && quizDone;
 
           let status: 'completed' | 'overdue' | 'in_progress' | 'pending';
@@ -289,11 +299,15 @@ export function registerAssignmentRoutes(
     },
   );
 
-  /** Admin / Manager list of all assignments with target info. */
+  /** Admin / Manager list of all assignments with target info and optional pagination. */
   app.get(
     '/api/v1/assignments',
     { preHandler: [guards.requireAuth, guards.requireRole(['admin', 'manager'])] },
-    async (_request: FastifyRequest, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const q = request.query as { page?: string; pageSize?: string };
+      const page = Math.max(1, Number(q.page) || 1);
+      const pageSize = Math.min(200, Math.max(1, Number(q.pageSize) || 100));
+
       const rows = await deps.db
         .select({
           id: trainingAssignments.id,
@@ -311,8 +325,11 @@ export function registerAssignmentRoutes(
         .innerJoin(trainings, eq(trainingAssignments.trainingId, trainings.id))
         .orderBy(desc(trainingAssignments.createdAt));
 
-      const userIds = rows.map((r) => r.targetUserId).filter((x): x is string => Boolean(x));
-      const groupIds = rows.map((r) => r.targetGroupId).filter((x): x is string => Boolean(x));
+      const total = rows.length;
+      const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize);
+
+      const userIds = pagedRows.map((r) => r.targetUserId).filter((x): x is string => Boolean(x));
+      const groupIds = pagedRows.map((r) => r.targetGroupId).filter((x): x is string => Boolean(x));
 
       const userRows =
         userIds.length > 0
@@ -346,7 +363,7 @@ export function registerAssignmentRoutes(
         membersByGroup.set(m.groupId, list);
       }
 
-      const enriched = rows.map((r) => {
+      const enriched = pagedRows.map((r) => {
         const targetName =
           r.targetType === 'user'
             ? (userMap.get(r.targetUserId ?? '')?.name ?? 'Usuário')
@@ -361,7 +378,15 @@ export function registerAssignmentRoutes(
         };
       });
 
-      return reply.code(200).send({ assignments: enriched });
+      return reply.code(200).send({
+        assignments: enriched,
+        pagination: {
+          page,
+          pageSize,
+          total,
+          totalPages: total === 0 ? 0 : Math.ceil(total / pageSize),
+        },
+      });
     },
   );
 
@@ -378,19 +403,50 @@ export function registerAssignmentRoutes(
       }
 
       const data = parsed.data;
-      const [created] = await deps.db
-        .insert(trainingAssignments)
-        .values({
-          trainingId: data.trainingId,
-          targetType: data.targetType,
-          targetUserId: data.targetType === 'user' ? data.targetUserId! : null,
-          targetGroupId: data.targetType === 'group' ? data.targetGroupId! : null,
-          isMandatory: data.isMandatory,
-          dueDate: data.dueDate ? new Date(data.dueDate) : null,
-          assignedBy: request.currentUser!.id,
-          notes: data.notes,
-        })
-        .returning();
+      const existingDup = await deps.db
+        .select({ id: trainingAssignments.id })
+        .from(trainingAssignments)
+        .where(
+          and(
+            eq(trainingAssignments.trainingId, data.trainingId),
+            eq(trainingAssignments.targetType, data.targetType),
+            data.targetType === 'user'
+              ? eq(trainingAssignments.targetUserId, data.targetUserId!)
+              : eq(trainingAssignments.targetGroupId, data.targetGroupId!),
+          ),
+        )
+        .limit(1);
+      if (existingDup[0]) {
+        return reply.code(409).send({
+          errorCode: 'DUPLICATE_ASSIGNMENT',
+          message: 'This training is already assigned to the selected target',
+        });
+      }
+
+      let created: typeof trainingAssignments.$inferSelect | undefined;
+      try {
+        [created] = await deps.db
+          .insert(trainingAssignments)
+          .values({
+            trainingId: data.trainingId,
+            targetType: data.targetType,
+            targetUserId: data.targetType === 'user' ? data.targetUserId! : null,
+            targetGroupId: data.targetType === 'group' ? data.targetGroupId! : null,
+            isMandatory: data.isMandatory,
+            dueDate: data.dueDate ? new Date(data.dueDate) : null,
+            assignedBy: request.currentUser!.id,
+            notes: data.notes,
+          })
+          .returning();
+      } catch (err) {
+        if (isPgForeignKeyViolation(err)) {
+          return reply.code(400).send({
+            errorCode: 'INVALID_REFERENCE',
+            message: 'Specified training, user, or group does not exist',
+          });
+        }
+        throw err;
+      }
 
       // Dispatch in-app notifications & webhook
       const [tr] = await deps.db

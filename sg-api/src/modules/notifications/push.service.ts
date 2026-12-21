@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import * as webpush from 'web-push';
 import type { Database } from '../../db/index.js';
 import { instanceSettings, pushSubscriptions } from '../../db/schema/index.js';
@@ -109,8 +109,10 @@ export async function savePushSubscription(
     });
 }
 
-export async function removePushSubscription(db: Database, endpoint: string) {
-  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
+export async function removePushSubscription(db: Database, endpoint: string, userId: string) {
+  await db
+    .delete(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, userId)));
 }
 
 export async function sendWebPushToUsers(

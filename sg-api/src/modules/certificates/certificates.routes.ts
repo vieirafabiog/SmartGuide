@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
+import { canViewTraining } from '../../auth/permissions.js';
+import { resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
 import type { Database } from '../../db/index.js';
 import {
   CERTIFICATE_BORDER_STYLES,
@@ -10,6 +12,7 @@ import {
   certificates,
   certificateTemplates,
   instanceSettings,
+  trainings,
 } from '../../db/schema/index.js';
 import { issueCertificateIfEligible } from './certificates.service.js';
 
@@ -54,8 +57,26 @@ const createTemplateSchema = z.object({
   signerRole: z.string().trim().max(120).nullable().optional(),
   secondarySignerName: z.string().trim().max(120).nullable().optional(),
   secondarySignerRole: z.string().trim().max(120).nullable().optional(),
-  logoUrl: z.string().trim().max(2048).nullable().optional(),
-  backgroundImageUrl: z.string().trim().max(2048).nullable().optional(),
+  logoUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine(
+      (val) => val === '' || val.startsWith('/api/v1/media/') || /^https?:\/\//i.test(val),
+      'Must be an http(s) URL or internal media path',
+    )
+    .nullable()
+    .optional(),
+  backgroundImageUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine(
+      (val) => val === '' || val.startsWith('/api/v1/media/') || /^https?:\/\//i.test(val),
+      'Must be an http(s) URL or internal media path',
+    )
+    .nullable()
+    .optional(),
   showQrCode: z.boolean().optional().default(true),
   showScore: z.boolean().optional().default(true),
   showDuration: z.boolean().optional().default(true),
@@ -263,9 +284,28 @@ export function registerCertificateRoutes(
         });
       }
 
+      const [tr] = await deps.db
+        .select({
+          createdBy: trainings.createdBy,
+          status: trainings.status,
+          isPublic: trainings.isPublic,
+        })
+        .from(trainings)
+        .where(eq(trainings.id, parsed.data.trainingId))
+        .limit(1);
+
+      if (!tr) {
+        return reply.code(404).send({ errorCode: 'TRAINING_NOT_FOUND', message: 'Training not found' });
+      }
+      const actor = request.currentUser!;
+      const perm = await resolveEffectiveTrainingPermission(deps.db, parsed.data.trainingId, actor.id);
+      if (!canViewTraining(actor.role, actor.id, tr, perm) || tr.status !== 'published') {
+        return reply.code(403).send({ errorCode: 'FORBIDDEN', message: 'Forbidden' });
+      }
+
       const result = await issueCertificateIfEligible(
         deps.db,
-        request.currentUser!.id,
+        actor.id,
         parsed.data.trainingId,
       );
 

@@ -160,7 +160,11 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
       return;
     }
 
-    if (url.startsWith('/api/auth/') || url.startsWith('/api/v1/auth/')) {
+    if (
+      url.startsWith('/api/auth/') ||
+      url.startsWith('/api/v1/auth/') ||
+      url.startsWith('/api/v1/certificates/verify/')
+    ) {
       routeOptions.config = {
         ...routeOptions.config,
         rateLimit: {

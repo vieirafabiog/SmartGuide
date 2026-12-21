@@ -18,6 +18,7 @@ import { dispatchWebhookEvent } from '../webhooks/webhooks.service.js';
 
 export type CertificateEligibilityError =
   | 'TRAINING_NOT_FOUND'
+  | 'TRAINING_NOT_PUBLISHED'
   | 'CERTIFICATE_DISABLED'
   | 'STEPS_INCOMPLETE'
   | 'QUIZ_NOT_PASSED'
@@ -78,6 +79,7 @@ export async function issueCertificateIfEligible(
     .select({
       id: trainings.id,
       title: trainings.title,
+      status: trainings.status,
       version: trainings.version,
       certificateEnabled: trainings.certificateEnabled,
       certificateTemplateId: trainings.certificateTemplateId,
@@ -91,6 +93,9 @@ export async function issueCertificateIfEligible(
 
   if (!training) {
     return { ok: false, reason: 'TRAINING_NOT_FOUND' };
+  }
+  if (training.status !== 'published') {
+    return { ok: false, reason: 'TRAINING_NOT_PUBLISHED' };
   }
   if (!training.certificateEnabled) {
     return { ok: false, reason: 'CERTIFICATE_DISABLED' };

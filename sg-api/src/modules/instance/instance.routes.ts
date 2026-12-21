@@ -133,7 +133,19 @@ export function registerInstanceRoutes(
         .update(instanceSettings)
         .set(patchValues)
         .where(eq(instanceSettings.id, 1))
-        .returning();
+        .returning({
+          id: instanceSettings.id,
+          siteName: instanceSettings.siteName,
+          logoUrl: instanceSettings.logoUrl,
+          defaultLocale: instanceSettings.defaultLocale,
+          allowPublicSignup: instanceSettings.allowPublicSignup,
+          certificateSignerName: instanceSettings.certificateSignerName,
+          certificateSignerRole: instanceSettings.certificateSignerRole,
+          certificateFooterText: instanceSettings.certificateFooterText,
+          vapidPublicKey: instanceSettings.vapidPublicKey,
+          vapidSubject: instanceSettings.vapidSubject,
+          updatedAt: instanceSettings.updatedAt,
+        });
 
       if (!updated[0]) {
         return reply.code(404).send({
