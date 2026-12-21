@@ -1,14 +1,18 @@
 // ==============================================================================
-// Componente: RichTextEditor (Editor WYSIWYG completo inspirado no GLPI)
-// Suporta estilos (P, H1-H3), formatação inline, cores, destaques, listas,
-// alinhamento, citação, código, tabelas, emojis, links externos, links de etapa
-// e inserção de placeholders de mídia inline ({{ image1 }}, {{ video1 }}).
+// Componente: RichTextEditor (Editor de Documentos Corporativo estilo Word)
+// Suporta família/tamanho de fonte, H1-H4, negrito/itálico/sublinhado/tachado/
+// subscrito/sobrescrito, paletas de cor e marca-texto, alinhamento e recuo,
+// listas, checklists, caixas de destaque (callouts), tabelas customizadas +
+// adicionar linha/coluna, código, citações, YouTube/Vimeo embed, mídia inline,
+// links externos e entre etapas, localizar/substituir, preview ao vivo,
+// modo foco tela cheia e estatísticas de palavras/leitura.
 // ==============================================================================
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,10 +22,13 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
+import { showAlert } from '../utils/dialog';
 import type { StepAttachment } from '../types/database';
 import { sanitizeRichTextHtml } from '../utils/htmlSanitizer';
 import { buildInlineMediaCatalog } from '../utils/inlineMedia';
+import { RichTextViewer } from './RichTextViewer';
 
 export interface StepLinkOption {
   id: string;
@@ -40,75 +47,93 @@ interface RichTextEditorProps {
   currentStepId?: string | null;
 }
 
+const FONT_FAMILIES = [
+  { label: 'Padrão (Roboto)', value: 'Roboto, sans-serif' },
+  { label: 'Sans-Serif', value: 'Arial, Helvetica, sans-serif' },
+  { label: 'Serif (Editorial)', value: 'Georgia, serif' },
+  { label: 'Monospace', value: 'Courier New, monospace' },
+];
+
+const FONT_SIZES = [
+  { label: '12 px', execVal: '2', px: '12px' },
+  { label: '14 px', execVal: '3', px: '14px' },
+  { label: '16 px', execVal: '4', px: '16px' },
+  { label: '18 px', execVal: '4', px: '18px' },
+  { label: '22 px', execVal: '5', px: '22px' },
+  { label: '28 px', execVal: '6', px: '28px' },
+  { label: '34 px', execVal: '7', px: '34px' },
+];
+
 const TEXT_COLOR_SWATCHES = [
-  '#1E293B',
-  '#475569',
+  '#111C2A',
+  '#334155',
+  '#64748B',
   '#DC2626',
   '#EA580C',
+  '#D97706',
   '#CA8A04',
   '#16A34A',
+  '#0D9488',
   '#2563EB',
+  '#4F46E5',
   '#7C3AED',
+  '#DB2777',
+  '#FFFFFF',
 ];
 
 const HIGHLIGHT_SWATCHES = [
   '#FEF08A',
+  '#FDE68A',
+  '#FED7AA',
   '#BBF7D0',
   '#BFDBFE',
+  '#DDD6FE',
   '#FBCFE8',
-  '#FED7AA',
   '#E2E8F0',
 ];
 
 const QUICK_EMOJIS = [
-  '✅',
-  '⚠️',
-  '❗',
-  '💡',
-  '📌',
-  '👉',
-  '🔧',
-  '🛠️',
-  '📋',
-  '📄',
-  '🔍',
-  '🚀',
-  '🔒',
-  '👍',
-  '🎯',
-  '⏱️',
-];
-
-const TABLE_PRESETS = [
-  { rows: 2, cols: 2, label: '2 × 2' },
-  { rows: 3, cols: 2, label: '3 × 2' },
-  { rows: 3, cols: 3, label: '3 × 3' },
-  { rows: 4, cols: 3, label: '4 × 3' },
-  { rows: 4, cols: 4, label: '4 × 4' },
+  '✅', '⚠️', '❗', '💡', '📌', '👉', '🔧', '🛠️',
+  '📋', '📄', '🔍', '🚀', '🔒', '👍', '🎯', '⏱️',
 ];
 
 type ActivePopover =
   | 'style'
+  | 'fontFamily'
+  | 'fontSize'
   | 'textColor'
   | 'highlight'
-  | 'emoji'
+  | 'callout'
   | 'table'
   | 'externalLink'
   | 'stepLink'
   | 'inlineMedia'
+  | 'videoEmbed'
+  | 'emoji'
   | null;
+
+function stripHtmlForStats(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   value,
   onChangeText,
   placeholder,
   label,
-  minHeight = 220,
+  minHeight = 320,
   attachments = [],
   steps = [],
   currentStepId = null,
 }) => {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { t } = useTranslation();
+
   const editorRef = useRef<HTMLDivElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
 
@@ -116,11 +141,28 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   const [linkUrlInput, setLinkUrlInput] = useState('https://');
   const [linkTextInput, setLinkTextInput] = useState('');
   const [stepLinkTextInput, setStepLinkTextInput] = useState('');
+  const [videoEmbedUrl, setVideoEmbedUrl] = useState('');
+  const [customRows, setCustomRows] = useState('3');
+  const [customCols, setCustomCols] = useState('3');
+
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [previewMode, setPreviewMode] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
 
   const mediaCatalog = buildInlineMediaCatalog(attachments);
 
+  const stats = useMemo(() => {
+    const plain = stripHtmlForStats(value || '');
+    const words = plain ? plain.split(' ').filter(Boolean).length : 0;
+    const chars = plain.length;
+    const minutes = Math.max(1, Math.ceil(words / 200));
+    return { words, chars, minutes };
+  }, [value]);
+
   useEffect(() => {
-    if (Platform.OS === 'web' && editorRef.current) {
+    if (Platform.OS === 'web' && editorRef.current && !previewMode) {
       const isFocused =
         typeof document !== 'undefined' && document.activeElement === editorRef.current;
       if (isFocused) return;
@@ -129,7 +171,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         editorRef.current.innerHTML = sanitized;
       }
     }
-  }, [value]);
+  }, [value, previewMode, fullscreen]);
 
   const saveSelection = () => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -154,68 +196,129 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   const syncHtml = () => {
     if (Platform.OS === 'web' && editorRef.current) {
-      onChangeText(sanitizeRichTextHtml(editorRef.current.innerHTML));
+      const raw = editorRef.current.innerHTML;
+      const clean = sanitizeRichTextHtml(raw);
+      onChangeText(clean);
     }
   };
 
-  const executeCommand = (command: string, arg: string | undefined = undefined) => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      restoreSelection();
-      if (command === 'hiliteColor') {
-        try {
-          document.execCommand('hiliteColor', false, arg);
-        } catch {
-          document.execCommand('backColor', false, arg);
-        }
-      } else {
-        document.execCommand(command, false, arg);
-      }
-      syncHtml();
-    }
-  };
-
-  const insertHtmlAtCursor = (htmlSnippet: string) => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      restoreSelection();
-      document.execCommand('insertHTML', false, htmlSnippet);
-      syncHtml();
-    } else {
-      const prefix = value ? `${value}\n` : '';
-      onChangeText(`${prefix}${htmlSnippet}`);
-    }
-  };
-
-  const openPopover = (next: ActivePopover) => {
+  const runCommand = (cmd: string, arg?: string) => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    restoreSelection();
+    document.execCommand(cmd, false, arg);
     saveSelection();
-    if (next === 'externalLink') {
-      setLinkUrlInput('https://');
-      setLinkTextInput('');
-    } else if (next === 'stepLink') {
-      setStepLinkTextInput('');
+    syncHtml();
+  };
+
+  const insertHtmlAtCursor = (html: string) => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      onChangeText((value || '') + html);
+      return;
     }
-    setActivePopover((prev) => (prev === next ? null : next));
+    restoreSelection();
+    document.execCommand('insertHTML', false, html);
+    saveSelection();
+    syncHtml();
+  };
+
+  const applyInlineStyle = (styleRule: string) => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    restoreSelection();
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const selectedText = sel.toString();
+    if (!selectedText) {
+      insertHtmlAtCursor(`<span style="${styleRule}">&nbsp;</span>`);
+      return;
+    }
+    const escaped = selectedText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    insertHtmlAtCursor(`<span style="${styleRule}">${escaped}</span>`);
+  };
+
+  const handleInsertCallout = (tone: 'info' | 'warning' | 'success' | 'danger') => {
+    const titles: Record<typeof tone, string> = {
+      info: 'Informação:',
+      warning: 'Atenção:',
+      success: 'Boa prática:',
+      danger: 'Importante / Risco:',
+    };
+    insertHtmlAtCursor(
+      `<div data-callout="${tone}"><strong>${titles[tone]}</strong> Digite o destaque aqui...</div><p><br></p>`,
+    );
+    setActivePopover(null);
+  };
+
+  const handleInsertChecklist = () => {
+    insertHtmlAtCursor(
+      `<ul data-checklist="true"><li data-checked="false">Item de verificação 1</li><li data-checked="false">Item de verificação 2</li></ul><p><br></p>`,
+    );
   };
 
   const handleInsertTable = (rows: number, cols: number) => {
-    const headerCells = Array.from({ length: cols }, (_, c) => `<th>Coluna ${c + 1}</th>`).join('');
-    const bodyRows = Array.from({ length: Math.max(1, rows - 1) }, () => {
-      const cells = Array.from({ length: cols }, () => '<td>Texto</td>').join('');
+    const safeR = Math.min(20, Math.max(1, rows));
+    const safeC = Math.min(10, Math.max(1, cols));
+    const headerCells = Array.from({ length: safeC }, (_, c) => `<th>Coluna ${c + 1}</th>`).join('');
+    const bodyRows = Array.from({ length: Math.max(1, safeR - 1) }, () => {
+      const cells = Array.from({ length: safeC }, () => '<td>Texto</td>').join('');
       return `<tr>${cells}</tr>`;
     }).join('');
-    const tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table><p><br></p>`;
-    insertHtmlAtCursor(tableHtml);
+    insertHtmlAtCursor(
+      `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table><p><br></p>`,
+    );
     setActivePopover(null);
+  };
+
+  const handleAddTableRow = () => {
+    if (Platform.OS !== 'web' || !editorRef.current) return;
+    const tables = editorRef.current.querySelectorAll('table');
+    const table = tables[tables.length - 1];
+    if (!table) return;
+    const tbody = table.querySelector('tbody') || table;
+    const colCount = table.querySelector('tr')?.children.length || 2;
+    const tr = document.createElement('tr');
+    for (let i = 0; i < colCount; i += 1) {
+      const td = document.createElement('td');
+      td.textContent = 'Texto';
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+    syncHtml();
+  };
+
+  const handleAddTableCol = () => {
+    if (Platform.OS !== 'web' || !editorRef.current) return;
+    const tables = editorRef.current.querySelectorAll('table');
+    const table = tables[tables.length - 1];
+    if (!table) return;
+    table.querySelectorAll('tr').forEach((tr, rIdx) => {
+      const cell = document.createElement(rIdx === 0 ? 'th' : 'td');
+      cell.textContent = rIdx === 0 ? `Coluna ${tr.children.length + 1}` : 'Texto';
+      tr.appendChild(cell);
+    });
+    syncHtml();
   };
 
   const handleInsertExternalLink = () => {
     const url = linkUrlInput.trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) {
-      alert(t('training.editor.invalidExternalUrl'));
+      showAlert(t('common.error'), t('training.editor.invalidExternalUrl'));
       return;
     }
     const labelText = (linkTextInput.trim() || url).replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const safeHref = url.replace(/"/g, '&quot;');
-    insertHtmlAtCursor(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${labelText}</a>`);
+    insertHtmlAtCursor(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${labelText}</a> `);
+    setActivePopover(null);
+  };
+
+  const handleInsertVideoEmbed = () => {
+    const url = videoEmbedUrl.trim();
+    if (!/^https?:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com)\//i.test(url)) {
+      showAlert(t('common.error'), t('editor.invalidVideoUrl'));
+      return;
+    }
+    const safeUrl = url.replace(/"/g, '&quot;');
+    insertHtmlAtCursor(`<div data-video-embed="${safeUrl}">Vídeo: ${safeUrl}</div><p><br></p>`);
+    setVideoEmbedUrl('');
     setActivePopover(null);
   };
 
@@ -227,15 +330,18 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     const labelText = (stepLinkTextInput.trim() || fallbackLabel)
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-    insertHtmlAtCursor(
-      `<a href="#step-${step.id}" data-step-id="${step.id}">${labelText}</a> `,
-    );
+    insertHtmlAtCursor(`<a href="#step-${step.id}" data-step-id="${step.id}">${labelText}</a> `);
     setActivePopover(null);
   };
 
-  const handleInsertInlineMedia = (token: string) => {
-    insertHtmlAtCursor(`<p>${token}</p>`);
-    setActivePopover(null);
+  const handleReplaceAll = () => {
+    if (!findText) return;
+    const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const updated = (value || '').replace(new RegExp(escaped, 'gi'), replaceText);
+    onChangeText(sanitizeRichTextHtml(updated));
+    if (editorRef.current) {
+      editorRef.current.innerHTML = sanitizeRichTextHtml(updated);
+    }
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -243,760 +349,701 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     const html = e.clipboardData?.getData('text/html');
     if (html) {
       e.preventDefault();
-      const safe = sanitizeRichTextHtml(html);
-      document.execCommand('insertHTML', false, safe);
+      document.execCommand('insertHTML', false, sanitizeRichTextHtml(html));
       syncHtml();
     }
   };
 
-  const availableTargetSteps = steps.filter((s) => s.id !== currentStepId);
+  const togglePopover = (next: ActivePopover) => {
+    saveSelection();
+    setActivePopover((prev) => (prev === next ? null : next));
+  };
 
-  return (
-    <View style={styles.container}>
-      {label && <Text style={styles.label}>{label}</Text>}
+  const otherSteps = steps.filter((s) => s.id !== currentStepId);
 
-      {/* Barra de Ferramentas estilo GLPI */}
-      <View style={styles.toolbar}>
-        {/* Dropdown de Estilo / Cabeçalho */}
-        <TouchableOpacity
-          style={[styles.dropdownBtn, activePopover === 'style' && styles.toolBtnActive]}
-          onPress={() => openPopover('style')}
-          accessibilityLabel={t('training.editor.styleHeading')}
+  const ToolBtn = ({
+    icon,
+    text,
+    active,
+    onPress,
+    title,
+  }: {
+    icon?: keyof typeof Ionicons.glyphMap;
+    text?: string;
+    active?: boolean;
+    onPress: () => void;
+    title?: string;
+  }) => (
+    <TouchableOpacity
+      onPress={onPress}
+      accessibilityLabel={title || text}
+      style={[
+        styles.tBtn,
+        active && { backgroundColor: colors.primaryContainer, borderColor: colors.primary },
+      ]}
+    >
+      {icon ? (
+        <Ionicons
+          name={icon}
+          size={15}
+          color={active ? colors.onPrimaryContainer : colors.textPrimary}
+        />
+      ) : null}
+      {text ? (
+        <Text
+          style={[
+            styles.tBtnText,
+            { color: active ? colors.onPrimaryContainer : colors.textPrimary },
+          ]}
         >
-          <Text style={styles.toolBtnText}>{t('training.editor.styleNormal')}</Text>
-          <Ionicons name="chevron-down" size={12} color={colors.textSecondary} />
-        </TouchableOpacity>
+          {text}
+        </Text>
+      ) : null}
+    </TouchableOpacity>
+  );
 
-        <View style={styles.separator} />
+  const editorBody = (
+    <View style={[styles.shell, fullscreen && styles.shellFullscreen]}>
+      {/* Ribbon Row 1: History, Typography, Inline styles */}
+      <View style={styles.toolbarRow}>
+        <ToolBtn icon="arrow-undo-outline" title="Desfazer" onPress={() => runCommand('undo')} />
+        <ToolBtn icon="arrow-redo-outline" title="Refazer" onPress={() => runCommand('redo')} />
+        <View style={styles.sep} />
 
-        {/* B / I / U / S */}
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('bold')}>
-          <Text style={[styles.toolBtnText, { fontWeight: '800' }]}>B</Text>
-        </TouchableOpacity>
+        <ToolBtn
+          text="Estilo ▾"
+          active={activePopover === 'style'}
+          onPress={() => togglePopover('style')}
+        />
+        <ToolBtn
+          text="Fonte ▾"
+          active={activePopover === 'fontFamily'}
+          onPress={() => togglePopover('fontFamily')}
+        />
+        <ToolBtn
+          text="Tam. ▾"
+          active={activePopover === 'fontSize'}
+          onPress={() => togglePopover('fontSize')}
+        />
+        <View style={styles.sep} />
 
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('italic')}>
-          <Text style={[styles.toolBtnText, { fontStyle: 'italic', fontWeight: '700' }]}>I</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('underline')}>
-          <Text style={[styles.toolBtnText, { textDecorationLine: 'underline', fontWeight: '700' }]}>
-            U
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('strikeThrough')}>
-          <Text style={[styles.toolBtnText, { textDecorationLine: 'line-through', fontWeight: '700' }]}>
-            S
-          </Text>
-        </TouchableOpacity>
-
-        <View style={styles.separator} />
-
-        {/* Cor do texto e Destaque */}
-        <TouchableOpacity
-          style={[styles.toolBtn, activePopover === 'textColor' && styles.toolBtnActive]}
-          onPress={() => openPopover('textColor')}
-          accessibilityLabel={t('training.editor.textColor')}
-        >
-          <Text style={[styles.toolBtnText, { fontWeight: '700', textDecorationLine: 'underline' }]}>
-            A
-          </Text>
-          <Ionicons name="chevron-down" size={11} color={colors.textSecondary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.toolBtn, activePopover === 'highlight' && styles.toolBtnActive]}
-          onPress={() => openPopover('highlight')}
-          accessibilityLabel={t('training.editor.highlightColor')}
-        >
-          <Ionicons name="color-fill-outline" size={15} color={colors.text} />
-          <Ionicons name="chevron-down" size={11} color={colors.textSecondary} />
-        </TouchableOpacity>
-
-        <View style={styles.separator} />
-
-        {/* Listas e Alinhamentos */}
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('insertUnorderedList')}>
-          <Ionicons name="list-outline" size={16} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('insertOrderedList')}>
-          <Text style={[styles.toolBtnText, { fontWeight: '700' }]}>1.</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('justifyLeft')}>
-          <Ionicons name="reorder-three-outline" size={16} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('justifyCenter')}>
-          <Ionicons name="menu-outline" size={16} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('justifyRight')}>
-          <Ionicons name="filter-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('outdent')}>
-          <Ionicons name="return-up-back-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.toolBtn} onPress={() => executeCommand('indent')}>
-          <Ionicons name="return-down-forward-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.separator} />
-
-        {/* Blocos ricos: Citação, Código, Emoji, Tabela, Linha */}
-        <TouchableOpacity
-          style={styles.toolBtn}
-          onPress={() => executeCommand('formatBlock', '<blockquote>')}
-          accessibilityLabel={t('training.editor.quote')}
-        >
-          <Ionicons name="chatbox-ellipses-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.toolBtn}
-          onPress={() => executeCommand('formatBlock', '<pre>')}
-          accessibilityLabel={t('training.editor.codeBlock')}
-        >
-          <Ionicons name="code-slash-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.toolBtn, activePopover === 'emoji' && styles.toolBtnActive]}
-          onPress={() => openPopover('emoji')}
-          accessibilityLabel={t('training.editor.emoji')}
-        >
-          <Ionicons name="happy-outline" size={16} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.toolBtn, activePopover === 'table' && styles.toolBtnActive]}
-          onPress={() => openPopover('table')}
-          accessibilityLabel={t('training.editor.table')}
-        >
-          <Ionicons name="grid-outline" size={15} color={colors.text} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.toolBtn}
-          onPress={() => insertHtmlAtCursor('<hr><p><br></p>')}
-          accessibilityLabel={t('training.editor.divider')}
-        >
-          <Ionicons name="remove-outline" size={16} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.separator} />
-
-        {/* Link Externo / Link de Etapa / Inserir Mídia no Texto */}
-        <TouchableOpacity
-          style={[styles.toolBtn, activePopover === 'externalLink' && styles.toolBtnActive]}
-          onPress={() => openPopover('externalLink')}
-          accessibilityLabel={t('training.editor.externalLink')}
-        >
-          <Ionicons name="link-outline" size={16} color={colors.primaryHover} />
-        </TouchableOpacity>
-
-        {steps.length > 0 && (
-          <TouchableOpacity
-            style={[styles.toolBtnLabeled, activePopover === 'stepLink' && styles.toolBtnActive]}
-            onPress={() => openPopover('stepLink')}
-            accessibilityLabel={t('training.editor.stepLink')}
-          >
-            <Ionicons name="git-branch-outline" size={15} color={colors.primaryHover} />
-            <Text style={styles.toolBtnLabeledText}>{t('training.editor.stepLinkShort')}</Text>
-          </TouchableOpacity>
-        )}
-
-        <TouchableOpacity
-          style={[styles.toolBtnLabeled, activePopover === 'inlineMedia' && styles.toolBtnActive]}
-          onPress={() => openPopover('inlineMedia')}
-          accessibilityLabel={t('training.editor.insertInlineMedia')}
-        >
-          <Ionicons name="image-outline" size={15} color={colors.primaryHover} />
-          <Text style={styles.toolBtnLabeledText}>{t('training.editor.inlineMediaShort')}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.toolBtn}
-          onPress={() => executeCommand('removeFormat')}
-          accessibilityLabel={t('training.editor.clearFormat')}
-        >
-          <Ionicons name="refresh-outline" size={15} color={colors.textSecondary} />
-        </TouchableOpacity>
-      </View>
-
-      {/* Popovers Inline de Estilo / Cores / Emojis / Tabela */}
-      {activePopover === 'style' && (
-        <View style={styles.inlinePopover}>
-          {(
-            [
-              { tag: '<p>', label: t('training.editor.styleNormal') },
-              { tag: '<h1>', label: t('training.editor.styleH1') },
-              { tag: '<h2>', label: t('training.editor.styleH2') },
-              { tag: '<h3>', label: t('training.editor.styleH3') },
-              { tag: '<blockquote>', label: t('training.editor.quote') },
-              { tag: '<pre>', label: t('training.editor.codeBlock') },
-            ] as const
-          ).map((item) => (
-            <TouchableOpacity
-              key={item.tag}
-              style={styles.popoverOptionBtn}
-              onPress={() => {
-                executeCommand('formatBlock', item.tag);
-                setActivePopover(null);
-              }}
-            >
-              <Text style={styles.popoverOptionText}>{item.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      {activePopover === 'textColor' && (
-        <View style={styles.inlinePopover}>
-          {TEXT_COLOR_SWATCHES.map((hex) => (
-            <TouchableOpacity
-              key={hex}
-              style={[styles.swatchBtn, { backgroundColor: hex }]}
-              onPress={() => {
-                executeCommand('foreColor', hex);
-                setActivePopover(null);
-              }}
-            />
-          ))}
-        </View>
-      )}
-
-      {activePopover === 'highlight' && (
-        <View style={styles.inlinePopover}>
-          {HIGHLIGHT_SWATCHES.map((hex) => (
-            <TouchableOpacity
-              key={hex}
-              style={[styles.swatchBtn, { backgroundColor: hex }]}
-              onPress={() => {
-                executeCommand('hiliteColor', hex);
-                setActivePopover(null);
-              }}
-            />
-          ))}
-          <TouchableOpacity
-            style={styles.popoverOptionBtn}
-            onPress={() => {
-              executeCommand('hiliteColor', 'transparent');
-              setActivePopover(null);
-            }}
-          >
-            <Text style={styles.popoverOptionText}>{t('training.editor.clearHighlight')}</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {activePopover === 'emoji' && (
-        <View style={styles.inlinePopover}>
-          {QUICK_EMOJIS.map((emoji) => (
-            <TouchableOpacity
-              key={emoji}
-              style={styles.emojiBtn}
-              onPress={() => {
-                insertHtmlAtCursor(emoji);
-                setActivePopover(null);
-              }}
-            >
-              <Text style={styles.emojiText}>{emoji}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      {activePopover === 'table' && (
-        <View style={styles.inlinePopover}>
-          <Text style={styles.popoverLabel}>{t('training.editor.selectTableSize')}:</Text>
-          {TABLE_PRESETS.map((preset) => (
-            <TouchableOpacity
-              key={preset.label}
-              style={styles.popoverOptionBtn}
-              onPress={() => handleInsertTable(preset.rows, preset.cols)}
-            >
-              <Text style={styles.popoverOptionText}>{preset.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      {/* Área WYSIWYG (Web) / Input Multimodal (Mobile) */}
-      {Platform.OS === 'web' ? (
-        <div
-          ref={editorRef as React.RefObject<HTMLDivElement>}
-          contentEditable
-          suppressContentEditableWarning
-          onInput={syncHtml}
-          onBlur={saveSelection}
-          onKeyUp={saveSelection}
-          onMouseUp={saveSelection}
-          onPaste={handlePaste}
-          data-placeholder={placeholder || t('training.editor.placeholder')}
-          className="sg-rich-editor"
-          style={{
-            minHeight,
-            maxHeight: 520,
-            padding: 16,
-            outline: 'none',
-            backgroundColor: colors.surface,
-            border: `1px solid ${colors.border}`,
-            borderBottomLeftRadius: 6,
-            borderBottomRightRadius: 6,
-            color: colors.text,
-            fontSize: 14,
-            lineHeight: 1.65,
-            fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-            overflowY: 'auto',
+        <ToolBtn text="B" title="Negrito" onPress={() => runCommand('bold')} />
+        <ToolBtn text="I" title="Itálico" onPress={() => runCommand('italic')} />
+        <ToolBtn text="U" title="Sublinhado" onPress={() => runCommand('underline')} />
+        <ToolBtn text="S" title="Tachado" onPress={() => runCommand('strikeThrough')} />
+        <ToolBtn text="x₂" title="Subscrito" onPress={() => runCommand('subscript')} />
+        <ToolBtn text="x²" title="Sobrescrito" onPress={() => runCommand('superscript')} />
+        <ToolBtn
+          icon="code-slash-outline"
+          title="Código inline"
+          onPress={() => {
+            const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+            insertHtmlAtCursor(`<code>${(sel || 'código').replace(/</g, '&lt;')}</code>`);
           }}
         />
+        <ToolBtn
+          icon="color-wand-outline"
+          title="Limpar formatação"
+          onPress={() => runCommand('removeFormat')}
+        />
+      </View>
+
+      {/* Ribbon Row 2: Colors, Alignment, Indentation, Lists */}
+      <View style={styles.toolbarRow}>
+        <ToolBtn
+          text="A ▾"
+          title="Cor do texto"
+          active={activePopover === 'textColor'}
+          onPress={() => togglePopover('textColor')}
+        />
+        <ToolBtn
+          icon="color-fill-outline"
+          title="Marca-texto"
+          active={activePopover === 'highlight'}
+          onPress={() => togglePopover('highlight')}
+        />
+        <View style={styles.sep} />
+
+        <ToolBtn icon="reorder-three-outline" title="Esquerda" onPress={() => runCommand('justifyLeft')} />
+        <ToolBtn icon="menu-outline" title="Centro" onPress={() => runCommand('justifyCenter')} />
+        <ToolBtn icon="filter-outline" title="Direita" onPress={() => runCommand('justifyRight')} />
+        <ToolBtn icon="reorder-four-outline" title="Justificar" onPress={() => runCommand('justifyFull')} />
+        <View style={styles.sep} />
+
+        <ToolBtn icon="return-up-back-outline" title="Diminuir recuo" onPress={() => runCommand('outdent')} />
+        <ToolBtn icon="return-down-forward-outline" title="Aumentar recuo" onPress={() => runCommand('indent')} />
+        <ToolBtn icon="list-outline" title="Lista" onPress={() => runCommand('insertUnorderedList')} />
+        <ToolBtn text="1." title="Lista numerada" onPress={() => runCommand('insertOrderedList')} />
+        <ToolBtn icon="checkbox-outline" title="Checklist" onPress={handleInsertChecklist} />
+        <ToolBtn
+          icon="chatbox-outline"
+          title="Citação"
+          onPress={() => runCommand('formatBlock', 'blockquote')}
+        />
+        <ToolBtn
+          icon="terminal-outline"
+          title="Bloco de código"
+          onPress={() => insertHtmlAtCursor('<pre><code>// Código aqui</code></pre><p><br></p>')}
+        />
+        <ToolBtn icon="remove-outline" title="Linha divisória" onPress={() => runCommand('insertHorizontalRule')} />
+      </View>
+
+      {/* Ribbon Row 3: Rich blocks, Media, Find & Replace, Preview, Fullscreen */}
+      <View style={styles.toolbarRow}>
+        <ToolBtn
+          icon="alert-circle-outline"
+          text="Destaque"
+          active={activePopover === 'callout'}
+          onPress={() => togglePopover('callout')}
+        />
+        <ToolBtn
+          icon="grid-outline"
+          text="Tabela"
+          active={activePopover === 'table'}
+          onPress={() => togglePopover('table')}
+        />
+        <ToolBtn
+          icon="link-outline"
+          text="Link"
+          active={activePopover === 'externalLink'}
+          onPress={() => {
+            setLinkUrlInput('https://');
+            setLinkTextInput('');
+            togglePopover('externalLink');
+          }}
+        />
+        {otherSteps.length > 0 ? (
+          <ToolBtn
+            icon="git-branch-outline"
+            text="Etapa"
+            active={activePopover === 'stepLink'}
+            onPress={() => {
+              setStepLinkTextInput('');
+              togglePopover('stepLink');
+            }}
+          />
+        ) : null}
+        <ToolBtn
+          icon="images-outline"
+          text={`Mídia (${mediaCatalog.length})`}
+          active={activePopover === 'inlineMedia'}
+          onPress={() => togglePopover('inlineMedia')}
+        />
+        <ToolBtn
+          icon="logo-youtube"
+          text="Vídeo"
+          active={activePopover === 'videoEmbed'}
+          onPress={() => togglePopover('videoEmbed')}
+        />
+        <ToolBtn
+          icon="happy-outline"
+          active={activePopover === 'emoji'}
+          onPress={() => togglePopover('emoji')}
+        />
+
+        <View style={{ flex: 1 }} />
+
+        <ToolBtn
+          icon="search-outline"
+          active={showFindReplace}
+          onPress={() => setShowFindReplace((v) => !v)}
+        />
+        <ToolBtn
+          icon={previewMode ? 'create-outline' : 'eye-outline'}
+          text={previewMode ? 'Editar' : 'Preview'}
+          active={previewMode}
+          onPress={() => setPreviewMode((v) => !v)}
+        />
+        <ToolBtn
+          icon={fullscreen ? 'contract-outline' : 'expand-outline'}
+          active={fullscreen}
+          onPress={() => setFullscreen((v) => !v)}
+        />
+      </View>
+
+      {/* Contextual Popovers */}
+      {activePopover === 'style' ? (
+        <View style={styles.popoverBar}>
+          {[
+            { label: 'Parágrafo', tag: 'p' },
+            { label: 'Título 1 (H1)', tag: 'h1' },
+            { label: 'Título 2 (H2)', tag: 'h2' },
+            { label: 'Título 3 (H3)', tag: 'h3' },
+            { label: 'Subtítulo (H4)', tag: 'h4' },
+          ].map((item) => (
+            <Pressable
+              key={item.tag}
+              style={styles.popChip}
+              onPress={() => {
+                runCommand('formatBlock', item.tag);
+                setActivePopover(null);
+              }}
+            >
+              <Text style={styles.popChipText}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'fontFamily' ? (
+        <View style={styles.popoverBar}>
+          {FONT_FAMILIES.map((f) => (
+            <Pressable
+              key={f.value}
+              style={styles.popChip}
+              onPress={() => {
+                applyInlineStyle(`font-family:${f.value}`);
+                setActivePopover(null);
+              }}
+            >
+              <Text style={[styles.popChipText, { fontFamily: f.value }]}>{f.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'fontSize' ? (
+        <View style={styles.popoverBar}>
+          {FONT_SIZES.map((s) => (
+            <Pressable
+              key={s.px}
+              style={styles.popChip}
+              onPress={() => {
+                applyInlineStyle(`font-size:${s.px}`);
+                setActivePopover(null);
+              }}
+            >
+              <Text style={styles.popChipText}>{s.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'textColor' ? (
+        <View style={styles.popoverBar}>
+          {TEXT_COLOR_SWATCHES.map((c) => (
+            <Pressable
+              key={c}
+              style={[styles.swatch, { backgroundColor: c }]}
+              onPress={() => {
+                runCommand('foreColor', c);
+                setActivePopover(null);
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'highlight' ? (
+        <View style={styles.popoverBar}>
+          {HIGHLIGHT_SWATCHES.map((c) => (
+            <Pressable
+              key={c}
+              style={[styles.swatch, { backgroundColor: c }]}
+              onPress={() => {
+                runCommand('hiliteColor', c);
+                setActivePopover(null);
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'callout' ? (
+        <View style={styles.popoverBar}>
+          {(
+            [
+              { tone: 'info', label: 'Informação' },
+              { tone: 'warning', label: 'Atenção' },
+              { tone: 'success', label: 'Boa prática' },
+              { tone: 'danger', label: 'Crítico / Risco' },
+            ] as const
+          ).map((item) => (
+            <Pressable
+              key={item.tone}
+              style={styles.popChip}
+              onPress={() => handleInsertCallout(item.tone)}
+            >
+              <Text style={styles.popChipText}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'table' ? (
+        <View style={styles.popoverBar}>
+          <Text style={styles.popLabel}>Linhas:</Text>
+          <TextInput
+            value={customRows}
+            onChangeText={setCustomRows}
+            keyboardType="numeric"
+            style={[styles.miniInput, { width: 48 }]}
+          />
+          <Text style={styles.popLabel}>Colunas:</Text>
+          <TextInput
+            value={customCols}
+            onChangeText={setCustomCols}
+            keyboardType="numeric"
+            style={[styles.miniInput, { width: 48 }]}
+          />
+          <Pressable
+            style={[styles.popChip, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+            onPress={() => handleInsertTable(Number(customRows) || 3, Number(customCols) || 3)}
+          >
+            <Text style={[styles.popChipText, { color: colors.onPrimary }]}>Inserir</Text>
+          </Pressable>
+          <Pressable style={styles.popChip} onPress={handleAddTableRow}>
+            <Text style={styles.popChipText}>+ Linha</Text>
+          </Pressable>
+          <Pressable style={styles.popChip} onPress={handleAddTableCol}>
+            <Text style={styles.popChipText}>+ Coluna</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {activePopover === 'externalLink' ? (
+        <View style={styles.popoverBar}>
+          <TextInput
+            value={linkTextInput}
+            onChangeText={setLinkTextInput}
+            placeholder="Texto do link"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { flex: 1, minWidth: 130 }]}
+          />
+          <TextInput
+            value={linkUrlInput}
+            onChangeText={setLinkUrlInput}
+            placeholder="https://..."
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { flex: 1.5, minWidth: 180 }]}
+          />
+          <Pressable
+            style={[styles.popChip, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+            onPress={handleInsertExternalLink}
+          >
+            <Text style={[styles.popChipText, { color: colors.onPrimary }]}>Inserir</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {activePopover === 'videoEmbed' ? (
+        <View style={styles.popoverBar}>
+          <TextInput
+            value={videoEmbedUrl}
+            onChangeText={setVideoEmbedUrl}
+            placeholder="URL do YouTube ou Vimeo (https://...)"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { flex: 1, minWidth: 240 }]}
+          />
+          <Pressable
+            style={[styles.popChip, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+            onPress={handleInsertVideoEmbed}
+          >
+            <Text style={[styles.popChipText, { color: colors.onPrimary }]}>Incorporar</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {activePopover === 'stepLink' ? (
+        <View style={styles.popoverBar}>
+          <TextInput
+            value={stepLinkTextInput}
+            onChangeText={setStepLinkTextInput}
+            placeholder="Texto opcional..."
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { minWidth: 150 }]}
+          />
+          {otherSteps.map((s) => (
+            <Pressable key={s.id} style={styles.popChip} onPress={() => handleInsertStepLink(s)}>
+              <Text style={styles.popChipText}>
+                {s.orderIndex + 1}. {s.title}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activePopover === 'inlineMedia' ? (
+        <View style={styles.popoverBar}>
+          {mediaCatalog.length === 0 ? (
+            <Text style={styles.popLabel}>
+              Envie imagens ou vídeos na seção de anexos abaixo para inserir no texto.
+            </Text>
+          ) : (
+            mediaCatalog.map((m) => (
+              <Pressable
+                key={m.token}
+                style={styles.popChip}
+                onPress={() => {
+                  insertHtmlAtCursor(`<p>${m.token}</p>`);
+                  setActivePopover(null);
+                }}
+              >
+                <Text style={styles.popChipText}>
+                  {m.token} — {m.attachment.file_name}
+                </Text>
+              </Pressable>
+            ))
+          )}
+        </View>
+      ) : null}
+
+      {activePopover === 'emoji' ? (
+        <View style={styles.popoverBar}>
+          {QUICK_EMOJIS.map((em) => (
+            <Pressable
+              key={em}
+              style={styles.popChip}
+              onPress={() => {
+                insertHtmlAtCursor(em);
+                setActivePopover(null);
+              }}
+            >
+              <Text style={{ fontSize: 16 }}>{em}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {/* Find & Replace Bar */}
+      {showFindReplace ? (
+        <View style={styles.popoverBar}>
+          <TextInput
+            value={findText}
+            onChangeText={setFindText}
+            placeholder="Localizar..."
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { flex: 1, minWidth: 130 }]}
+          />
+          <TextInput
+            value={replaceText}
+            onChangeText={setReplaceText}
+            placeholder="Substituir por..."
+            placeholderTextColor={colors.textMuted}
+            style={[styles.miniInput, { flex: 1, minWidth: 130 }]}
+          />
+          <Pressable
+            style={[styles.popChip, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+            onPress={handleReplaceAll}
+          >
+            <Text style={[styles.popChipText, { color: colors.onPrimary }]}>Substituir tudo</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Editor Canvas or Live Preview */}
+      {previewMode ? (
+        <ScrollView style={[styles.previewArea, { minHeight }]}>
+          <RichTextViewer content={value} attachments={attachments} />
+        </ScrollView>
+      ) : Platform.OS === 'web' ? (
+        <View style={[styles.docSurface, { minHeight: fullscreen ? 520 : minHeight }]}>
+          <style>{`
+            .sg-word-editor {
+              outline: none;
+              min-height: ${fullscreen ? 480 : minHeight - 24}px;
+              font-family: Roboto, -apple-system, BlinkMacSystemFont, sans-serif;
+              font-size: 14.5px;
+              line-height: 1.65;
+              color: ${colors.textPrimary};
+            }
+            .sg-word-editor h1 { font-size: 24px; font-weight: 700; margin: 12px 0 6px; }
+            .sg-word-editor h2 { font-size: 20px; font-weight: 700; margin: 10px 0 6px; }
+            .sg-word-editor h3 { font-size: 17px; font-weight: 700; color: ${colors.primary}; margin: 8px 0 4px; }
+            .sg-word-editor h4 { font-size: 15px; font-weight: 700; margin: 8px 0 4px; }
+            .sg-word-editor table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+            .sg-word-editor th, .sg-word-editor td { border: 1px solid ${colors.borderDefault}; padding: 8px 10px; }
+            .sg-word-editor th { background: ${colors.bgElevated}; font-weight: 700; }
+            .sg-word-editor blockquote { border-left: 3px solid ${colors.primary}; padding: 8px 12px; margin: 8px 0; background: ${colors.warnBg}; border-radius: 4px; }
+            .sg-word-editor pre { background: #0F172A; color: #E2E8F0; padding: 12px; border-radius: 6px; overflow-x: auto; font-family: monospace; }
+            .sg-word-editor div[data-callout] { padding: 10px 14px; border-radius: 6px; border-left: 4px solid ${colors.primary}; background: ${colors.infoLight}; margin: 8px 0; }
+            .sg-word-editor div[data-callout="warning"] { border-left-color: #D97706; background: ${colors.warnBg}; }
+            .sg-word-editor div[data-callout="success"] { border-left-color: #16A34A; background: ${colors.okBg}; }
+            .sg-word-editor div[data-callout="danger"] { border-left-color: #DC2626; background: ${colors.dangerBg}; }
+            .sg-word-editor div[data-video-embed] { padding: 10px 12px; border: 1px dashed ${colors.primary}; border-radius: 6px; color: ${colors.primary}; margin: 8px 0; font-size: 13px; }
+            .sg-word-editor ul[data-checklist="true"] { list-style: none; padding-left: 4px; }
+            .sg-word-editor ul[data-checklist="true"] li::before { content: "☐ "; color: ${colors.primary}; font-weight: bold; }
+          `}</style>
+          <div
+            ref={editorRef}
+            className="sg-word-editor"
+            contentEditable
+            suppressContentEditableWarning
+            data-placeholder={placeholder || ''}
+            onInput={syncHtml}
+            onBlur={saveSelection}
+            onKeyUp={saveSelection}
+            onMouseUp={saveSelection}
+            onPaste={handlePaste}
+          />
+        </View>
       ) : (
         <TextInput
-          style={[styles.mobileInput, { minHeight }]}
-          multiline
-          textAlignVertical="top"
           value={value}
           onChangeText={onChangeText}
-          placeholder={placeholder || t('training.editor.placeholder')}
+          placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
+          multiline
+          style={[styles.nativeInput, { minHeight }]}
         />
       )}
 
-      {/* Dica rápida sobre mídias inline quando há anexos visuais */}
-      {mediaCatalog.length > 0 && (
-        <View style={styles.mediaHintBar}>
-          <Ionicons name="sparkles-outline" size={14} color={colors.primaryHover} />
-          <Text style={styles.mediaHintText}>
-            {t('training.editor.inlineMediaHint', {
-              tokens: mediaCatalog.map((m) => m.token).join(', '),
-            })}
-          </Text>
-        </View>
+      {/* Document Status Bar */}
+      <View style={styles.statusBar}>
+        <Text style={styles.statusText}>
+          {stats.words} palavras · {stats.chars} caracteres · ~{stats.minutes} min de leitura
+        </Text>
+        <Text style={styles.statusText}>
+          {previewMode ? 'Modo visualização' : 'Modo edição'}
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={styles.wrapper}>
+      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {fullscreen ? (
+        <Modal visible animationType="fade" onRequestClose={() => setFullscreen(false)}>
+          <View style={[styles.fullscreenOverlay, { backgroundColor: colors.bgCanvas }]}>
+            {editorBody}
+          </View>
+        </Modal>
+      ) : (
+        editorBody
       )}
-
-      {/* Modal: Link Externo */}
-      <Modal
-        visible={activePopover === 'externalLink'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActivePopover(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('training.editor.externalLinkTitle')}</Text>
-            <Text style={styles.modalDesc}>{t('training.editor.externalLinkDesc')}</Text>
-
-            <Text style={styles.fieldLabel}>{t('training.editor.linkUrlLabel')}</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={linkUrlInput}
-              onChangeText={setLinkUrlInput}
-              placeholder="https://exemplo.com"
-              autoCapitalize="none"
-              keyboardType="url"
-            />
-
-            <Text style={styles.fieldLabel}>{t('training.editor.linkLabelOptional')}</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={linkTextInput}
-              onChangeText={setLinkTextInput}
-              placeholder={t('training.editor.linkLabelPlaceholder')}
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setActivePopover(null)}
-              >
-                <Text style={styles.modalCancelText}>{t('common.cancel')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.modalConfirmBtn} onPress={handleInsertExternalLink}>
-                <Text style={styles.modalConfirmText}>{t('training.editor.insertAction')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal: Link para Etapa */}
-      <Modal
-        visible={activePopover === 'stepLink'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActivePopover(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('training.editor.stepLinkTitle')}</Text>
-            <Text style={styles.modalDesc}>{t('training.editor.stepLinkDesc')}</Text>
-
-            <Text style={styles.fieldLabel}>{t('training.editor.linkLabelOptional')}</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={stepLinkTextInput}
-              onChangeText={setStepLinkTextInput}
-              placeholder={t('training.editor.stepLinkLabelPlaceholder')}
-            />
-
-            <ScrollView style={styles.modalScroll}>
-              {availableTargetSteps.length === 0 ? (
-                <Text style={styles.emptyModalText}>{t('training.editor.noOtherSteps')}</Text>
-              ) : (
-                availableTargetSteps.map((step) => (
-                  <TouchableOpacity
-                    key={step.id}
-                    style={styles.pickRow}
-                    onPress={() => handleInsertStepLink(step)}
-                  >
-                    <View style={styles.pickBadge}>
-                      <Text style={styles.pickBadgeText}>{step.orderIndex + 1}</Text>
-                    </View>
-                    <Text style={styles.pickRowTitle} numberOfLines={2}>
-                      {step.title}
-                    </Text>
-                    <Ionicons name="arrow-forward-circle-outline" size={18} color={colors.primary} />
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setActivePopover(null)}
-              >
-                <Text style={styles.modalCancelText}>{t('common.close')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal: Inserir Mídia da Etapa no Texto */}
-      <Modal
-        visible={activePopover === 'inlineMedia'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActivePopover(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('training.editor.inlineMediaTitle')}</Text>
-            <Text style={styles.modalDesc}>{t('training.editor.inlineMediaDesc')}</Text>
-
-            <ScrollView style={styles.modalScroll}>
-              {mediaCatalog.length === 0 ? (
-                <Text style={styles.emptyModalText}>{t('training.editor.noVisualMediaYet')}</Text>
-              ) : (
-                mediaCatalog.map((entry) => (
-                  <TouchableOpacity
-                    key={entry.attachment.id}
-                    style={styles.pickRow}
-                    onPress={() => handleInsertInlineMedia(entry.token)}
-                  >
-                    <Ionicons
-                      name={entry.attachment.file_type === 'video' ? 'videocam-outline' : 'image-outline'}
-                      size={20}
-                      color={colors.primaryHover}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.pickRowTitle} numberOfLines={1}>
-                        {entry.attachment.file_name}
-                      </Text>
-                      <Text style={styles.tokenPreview}>{entry.token}</Text>
-                    </View>
-                    <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setActivePopover(null)}
-              >
-                <Text style={styles.modalCancelText}>{t('common.close')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    marginVertical: 8,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text,
-    marginBottom: 6,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    backgroundColor: '#F3F4F6',
-    borderTopLeftRadius: 6,
-    borderTopRightRadius: 6,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
-    padding: 6,
-    gap: 4,
-    alignItems: 'center',
-  },
-  dropdownBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  toolBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    minWidth: 30,
-    justifyContent: 'center',
-  },
-  toolBtnLabeled: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FCD34D',
-    borderRadius: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  toolBtnLabeledText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryHover,
-  },
-  toolBtnActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight,
-  },
-  toolBtnText: {
-    fontSize: 13,
-    color: colors.text,
-  },
-  separator: {
-    width: 1,
-    height: 20,
-    backgroundColor: colors.border,
-    marginHorizontal: 3,
-  },
-  inlinePopover: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-    padding: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
-  },
-  popoverLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textSecondary,
-    marginRight: 4,
-  },
-  popoverOptionBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 4,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  popoverOptionText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  swatchBtn: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  emojiBtn: {
-    padding: 4,
-    borderRadius: 4,
-    backgroundColor: '#F8FAFC',
-  },
-  emojiText: {
-    fontSize: 17,
-  },
-  mobileInput: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderBottomLeftRadius: 6,
-    borderBottomRightRadius: 6,
-    padding: 12,
-    fontSize: 14,
-    color: colors.text,
-    lineHeight: 20,
-  },
-  mediaHintBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 6,
-  },
-  mediaHintText: {
-    flex: 1,
-    fontSize: 12,
-    color: colors.primaryHover,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 440,
-    backgroundColor: colors.surface,
-    borderRadius: 8,
-    padding: 18,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: colors.text,
-  },
-  modalDesc: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    lineHeight: 18,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.text,
-    marginTop: 4,
-  },
-  modalInput: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 14,
-    color: colors.text,
-  },
-  modalScroll: {
-    maxHeight: 240,
-  },
-  emptyModalText: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    fontStyle: 'italic',
-    paddingVertical: 12,
-  },
-  pickRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 6,
-    marginBottom: 8,
-    backgroundColor: '#F8FAFC',
-  },
-  pickBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pickBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryHover,
-  },
-  pickRowTitle: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  tokenPreview: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryHover,
-    fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 6,
-  },
-  modalCancelBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  modalCancelText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textSecondary,
-  },
-  modalConfirmBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 5,
-    backgroundColor: colors.primary,
-  },
-  modalConfirmText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.textInverse,
-  },
-});
+const createStyles = (colors: AppTheme) =>
+  StyleSheet.create({
+    wrapper: { marginBottom: 14 },
+    label: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    fullscreenOverlay: {
+      flex: 1,
+      padding: 16,
+    },
+    shell: {
+      borderWidth: 1,
+      borderColor: colors.borderDefault,
+      borderRadius: 8,
+      backgroundColor: colors.bgSurface,
+      overflow: 'hidden',
+    },
+    shellFullscreen: {
+      flex: 1,
+    },
+    toolbarRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      backgroundColor: colors.bgElevated,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    sep: {
+      width: 1,
+      height: 18,
+      backgroundColor: colors.borderDefault,
+      marginHorizontal: 3,
+    },
+    tBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      minWidth: 28,
+      height: 28,
+      paddingHorizontal: 7,
+      borderRadius: 5,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      justifyContent: 'center',
+    },
+    tBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    popoverBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      backgroundColor: colors.bgSurface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    popLabel: {
+      fontSize: 12.5,
+      color: colors.textSecondary,
+    },
+    popChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 5,
+      borderWidth: 1,
+      borderColor: colors.borderDefault,
+      backgroundColor: colors.bgInput,
+    },
+    popChipText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    swatch: {
+      width: 22,
+      height: 22,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+    },
+    miniInput: {
+      height: 30,
+      borderWidth: 1,
+      borderColor: colors.borderDefault,
+      borderRadius: 5,
+      paddingHorizontal: 8,
+      fontSize: 12.5,
+      color: colors.textPrimary,
+      backgroundColor: colors.bgInput,
+    },
+    docSurface: {
+      padding: 18,
+      backgroundColor: colors.bgSurface,
+      flex: 1,
+    },
+    previewArea: {
+      padding: 18,
+      backgroundColor: colors.bgSurface,
+    },
+    nativeInput: {
+      padding: 12,
+      color: colors.textPrimary,
+      fontSize: 14,
+      textAlignVertical: 'top',
+    },
+    statusBar: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      backgroundColor: colors.bgElevated,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+    },
+    statusText: {
+      fontSize: 11.5,
+      color: colors.textMuted,
+    },
+  });

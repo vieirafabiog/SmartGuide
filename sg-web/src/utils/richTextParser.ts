@@ -1,8 +1,9 @@
 import { sanitizeRichTextHtml } from './htmlSanitizer';
 import { INLINE_MEDIA_TOKEN_REGEX, normalizeInlineMediaPlaceholders } from './inlineMedia';
 
-export type HeadingLevel = 'h1' | 'h2' | 'h3';
+export type HeadingLevel = 'h1' | 'h2' | 'h3' | 'h4';
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
+export type CalloutTone = 'info' | 'warning' | 'success' | 'danger';
 
 export interface RichTextSpan {
   text: string;
@@ -11,6 +12,10 @@ export interface RichTextSpan {
   underline: boolean;
   strikethrough: boolean;
   code: boolean;
+  sub?: boolean;
+  sup?: boolean;
+  fontSize?: number;
+  fontFamily?: string;
   color?: string;
   backgroundColor?: string;
   linkHref?: string;
@@ -39,6 +44,8 @@ export type RichTextBlock =
   | {
       kind: 'listItem';
       ordered: boolean;
+      checklist?: boolean;
+      checked?: boolean;
       index: number;
       depth: number;
       align?: TextAlign;
@@ -47,6 +54,15 @@ export type RichTextBlock =
   | {
       kind: 'blockquote';
       spans: RichTextSpan[];
+    }
+  | {
+      kind: 'callout';
+      tone: CalloutTone;
+      spans: RichTextSpan[];
+    }
+  | {
+      kind: 'videoEmbed';
+      url: string;
     }
   | {
       kind: 'codeBlock';
@@ -69,6 +85,8 @@ interface InlineStyleEntry {
   tag: string;
   color?: string;
   backgroundColor?: string;
+  fontSize?: number;
+  fontFamily?: string;
   linkHref?: string;
   stepId?: string;
 }
@@ -88,10 +106,16 @@ function parseTagAttributes(rawTag: string): {
   isClosing: boolean;
   color?: string;
   backgroundColor?: string;
+  fontSize?: number;
+  fontFamily?: string;
   textAlign?: TextAlign;
   paddingLeftPx?: number;
   href?: string;
   stepId?: string;
+  callout?: CalloutTone;
+  videoEmbed?: string;
+  checklist?: boolean;
+  checked?: boolean;
 } {
   const match = /^<\s*(\/?)\s*([a-z0-9]+)([\s\S]*?)>$/i.exec(rawTag);
   if (!match || !match[2]) {
@@ -103,10 +127,16 @@ function parseTagAttributes(rawTag: string): {
 
   let color: string | undefined;
   let backgroundColor: string | undefined;
+  let fontSize: number | undefined;
+  let fontFamily: string | undefined;
   let textAlign: TextAlign | undefined;
   let paddingLeftPx: number | undefined;
   let href: string | undefined;
   let stepId: string | undefined;
+  let callout: CalloutTone | undefined;
+  let videoEmbed: string | undefined;
+  let checklist: boolean | undefined;
+  let checked: boolean | undefined;
 
   const styleMatch = /style\s*=\s*"([^"]*)"/i.exec(attrs);
   if (styleMatch?.[1]) {
@@ -117,7 +147,12 @@ function parseTagAttributes(rawTag: string): {
       const val = part.slice(idx + 1).trim();
       if (prop === 'color') color = val;
       else if (prop === 'background-color') backgroundColor = val;
-      else if (prop === 'text-align' && /^(left|center|right|justify)$/i.test(val)) {
+      else if (prop === 'font-size') {
+        const px = parseFloat(val);
+        if (!Number.isNaN(px) && px >= 8 && px <= 64) fontSize = px;
+      } else if (prop === 'font-family') {
+        fontFamily = val.replace(/^["']|["']$/g, '');
+      } else if (prop === 'text-align' && /^(left|center|right|justify)$/i.test(val)) {
         textAlign = val.toLowerCase() as TextAlign;
       } else if (prop === 'padding-left') {
         const px = parseInt(val, 10);
@@ -132,15 +167,30 @@ function parseTagAttributes(rawTag: string): {
   const stepMatch = /data-step-id\s*=\s*"([^"]*)"/i.exec(attrs);
   if (stepMatch?.[1]) stepId = decodeHtmlEntities(stepMatch[1]);
 
+  const calloutMatch = /data-callout\s*=\s*"(info|warning|success|danger)"/i.exec(attrs);
+  if (calloutMatch?.[1]) callout = calloutMatch[1].toLowerCase() as CalloutTone;
+
+  const videoMatch = /data-video-embed\s*=\s*"([^"]*)"/i.exec(attrs);
+  if (videoMatch?.[1]) videoEmbed = decodeHtmlEntities(videoMatch[1]);
+
+  if (/data-checklist\s*=\s*"true"/i.test(attrs)) checklist = true;
+  if (/data-checked\s*=\s*"true"/i.test(attrs)) checked = true;
+
   return {
     tagName,
     isClosing,
     color,
     backgroundColor,
+    fontSize,
+    fontFamily,
     textAlign,
     paddingLeftPx,
     href,
     stepId,
+    callout,
+    videoEmbed,
+    checklist,
+    checked,
   };
 }
 
@@ -159,13 +209,25 @@ function computeSpanStyle(stack: readonly InlineStyleEntry[]): Omit<RichTextSpan
   let underline = false;
   let strikethrough = false;
   let code = false;
+  let sub = false;
+  let sup = false;
+  let fontSize: number | undefined;
+  let fontFamily: string | undefined;
   let color: string | undefined;
   let backgroundColor: string | undefined;
   let linkHref: string | undefined;
   let stepId: string | undefined;
 
   for (const entry of stack) {
-    if (entry.tag === 'h1' || entry.tag === 'h2' || entry.tag === 'h3' || entry.tag === 'b' || entry.tag === 'strong' || entry.tag === 'th') {
+    if (
+      entry.tag === 'h1' ||
+      entry.tag === 'h2' ||
+      entry.tag === 'h3' ||
+      entry.tag === 'h4' ||
+      entry.tag === 'b' ||
+      entry.tag === 'strong' ||
+      entry.tag === 'th'
+    ) {
       bold = true;
     }
     if (entry.tag === 'i' || entry.tag === 'em' || entry.tag === 'blockquote') {
@@ -174,7 +236,11 @@ function computeSpanStyle(stack: readonly InlineStyleEntry[]): Omit<RichTextSpan
     if (entry.tag === 'u') underline = true;
     if (entry.tag === 's' || entry.tag === 'strike' || entry.tag === 'del') strikethrough = true;
     if (entry.tag === 'code') code = true;
+    if (entry.tag === 'sub') sub = true;
+    if (entry.tag === 'sup') sup = true;
     if (entry.tag === 'mark' && !entry.backgroundColor) backgroundColor = '#FEF08A';
+    if (entry.fontSize) fontSize = entry.fontSize;
+    if (entry.fontFamily) fontFamily = entry.fontFamily;
     if (entry.color) color = entry.color;
     if (entry.backgroundColor) backgroundColor = entry.backgroundColor;
     if (entry.linkHref) linkHref = entry.linkHref;
@@ -187,6 +253,10 @@ function computeSpanStyle(stack: readonly InlineStyleEntry[]): Omit<RichTextSpan
     underline,
     strikethrough,
     code,
+    ...(sub ? { sub } : {}),
+    ...(sup ? { sup } : {}),
+    ...(fontSize ? { fontSize } : {}),
+    ...(fontFamily ? { fontFamily } : {}),
     ...(color ? { color } : {}),
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(linkHref ? { linkHref } : {}),
@@ -204,6 +274,10 @@ function appendSpan(spans: RichTextSpan[], text: string, style: Omit<RichTextSpa
     last.underline === style.underline &&
     last.strikethrough === style.strikethrough &&
     last.code === style.code &&
+    last.sub === style.sub &&
+    last.sup === style.sup &&
+    last.fontSize === style.fontSize &&
+    last.fontFamily === style.fontFamily &&
     last.color === style.color &&
     last.backgroundColor === style.backgroundColor &&
     last.linkHref === style.linkHref &&
@@ -218,9 +292,11 @@ function appendSpan(spans: RichTextSpan[], text: string, style: Omit<RichTextSpa
 function isBlockTag(tag: string): boolean {
   return (
     tag === 'p' ||
+    tag === 'div' ||
     tag === 'h1' ||
     tag === 'h2' ||
     tag === 'h3' ||
+    tag === 'h4' ||
     tag === 'li' ||
     tag === 'blockquote' ||
     tag === 'pre'
@@ -331,7 +407,7 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
   const tokens = safeContent.split(/(<\/?[a-z0-9]+(?:\s+[^>]*)?>)/gi).filter(Boolean);
   const blocks: RichTextBlock[] = [];
   const tagStack: InlineStyleEntry[] = [];
-  const listStack: { ordered: boolean; count: number }[] = [];
+  const listStack: { ordered: boolean; checklist?: boolean; count: number }[] = [];
 
   let currentBlock: RichTextBlock | null = null;
   let activeTableRows: TableCellBlock[][] | null = null;
@@ -345,7 +421,8 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
       currentBlock.kind === 'heading' ||
       currentBlock.kind === 'paragraph' ||
       currentBlock.kind === 'listItem' ||
-      currentBlock.kind === 'blockquote'
+      currentBlock.kind === 'blockquote' ||
+      currentBlock.kind === 'callout'
     ) {
       const hasContent = currentBlock.spans.some((s) => s.text.replace(/\n/g, '').length > 0);
       if (hasContent) {
@@ -491,7 +568,13 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
 
       if (tag === 'ul' || tag === 'ol') {
         flushBlock();
-        listStack.push({ ordered: tag === 'ol', count: 0 });
+        listStack.push({ ordered: tag === 'ol', checklist: info.checklist, count: 0 });
+        continue;
+      }
+
+      if (tag === 'div' && info.videoEmbed) {
+        flushBlock();
+        blocks.push({ kind: 'videoEmbed', url: info.videoEmbed });
         continue;
       }
 
@@ -501,8 +584,16 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
           tag,
           color: info.color,
           backgroundColor: info.backgroundColor,
+          fontSize: info.fontSize,
+          fontFamily: info.fontFamily,
         });
-        if (tag === 'li') {
+        if (tag === 'div' && info.callout) {
+          currentBlock = {
+            kind: 'callout',
+            tone: info.callout,
+            spans: [],
+          };
+        } else if (tag === 'li') {
           const activeList = listStack[listStack.length - 1];
           if (activeList) {
             activeList.count += 1;
@@ -510,12 +601,14 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
           currentBlock = {
             kind: 'listItem',
             ordered: activeList?.ordered ?? false,
+            checklist: activeList?.checklist,
+            checked: info.checked,
             index: activeList?.count ?? 1,
             depth: Math.max(0, listStack.length - 1),
             align: info.textAlign,
             spans: [],
           };
-        } else if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+        } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
           currentBlock = {
             kind: 'heading',
             level: tag,
@@ -539,11 +632,13 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
         continue;
       }
 
-      // Inline formatting tag: b, strong, i, em, u, s, strike, del, span, mark, code, a
+      // Inline formatting tag: b, strong, i, em, u, s, strike, del, sub, sup, span, mark, code, a
       tagStack.push({
         tag,
         color: info.color,
         backgroundColor: info.backgroundColor,
+        fontSize: info.fontSize,
+        fontFamily: info.fontFamily,
         linkHref: info.href,
         stepId: info.stepId,
       });
@@ -570,7 +665,8 @@ export function parseRichTextBlocks(rawHtml: string): RichTextBlock[] {
       (currentBlock.kind === 'paragraph' ||
         currentBlock.kind === 'heading' ||
         currentBlock.kind === 'listItem' ||
-        currentBlock.kind === 'blockquote')
+        currentBlock.kind === 'blockquote' ||
+        currentBlock.kind === 'callout')
     ) {
       appendSpan(currentBlock.spans, decoded, computeSpanStyle(tagStack));
     }

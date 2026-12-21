@@ -1,13 +1,13 @@
 // ==============================================================================
-// Componente: TrainingCard (Card de Treinamento)
-// Visual corporativo e limpo, inspirado no Power Apps SmartGuide original
+// Componente: TrainingCard (Card de Treinamento — SIXSYS Core Laranja)
 // ==============================================================================
 
-import React from 'react';
-import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Image, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import { storageService } from '../services/storage.service';
 import { RatingStars } from './RatingStars';
 import { Training } from '../types/database';
 
@@ -27,29 +27,77 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
   isDownloaded = false,
 }) => {
   const { t } = useTranslation();
-  const progress = training.user_progress ?? 0;
+  const { theme } = useTheme();
+  const [resolvedCover, setResolvedCover] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCover() {
+      if (training.cover_url) {
+        const uri = await storageService.resolveMediaUrl(training.cover_url);
+        if (!cancelled) setResolvedCover(uri);
+      } else if (!cancelled) {
+        setResolvedCover('');
+      }
+    }
+    void loadCover();
+    return () => {
+      cancelled = true;
+    };
+  }, [training.cover_url]);
+
+  const progress = Math.max(0, Math.min(100, training.user_progress ?? 0));
   const isCompleted = progress >= 100;
   const ratingCount = training.rating_count ?? 0;
   const ratingAverage = training.rating_average ?? 0;
 
   return (
-    <View style={styles.card}>
-      {/* Imagem de Capa do Treinamento */}
-      <View style={styles.imageContainer}>
-        {training.cover_url ? (
-          <Image source={{ uri: training.cover_url }} style={styles.coverImage} resizeMode="cover" />
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: theme.surface,
+          borderColor: theme.borderLight,
+        },
+      ]}
+    >
+      {/* Imagem de Capa */}
+      <TouchableOpacity style={styles.imageContainer} onPress={onPress} activeOpacity={0.9}>
+        {resolvedCover ? (
+          <Image source={{ uri: resolvedCover }} style={styles.coverImage} resizeMode="cover" />
         ) : (
-          <View style={styles.placeholderCover}>
-            <Text style={styles.placeholderText}>SMART GUIDE</Text>
+          <View
+            style={[
+              styles.placeholderCover,
+              {
+                backgroundColor: theme.primaryLight,
+                borderBottomColor: theme.borderLight,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.placeholderIconWrap,
+                { backgroundColor: theme.surface, borderColor: theme.accentBorder },
+              ]}
+            >
+              <Ionicons name="school-outline" size={26} color={theme.primary} />
+            </View>
+            <Text style={[styles.placeholderText, { color: theme.onPrimaryContainer }]}>
+              SMART GUIDE
+            </Text>
           </View>
         )}
 
-        {/* Badge de Status (se em modo administrativo ou rascunho) */}
+        {/* Badge de Status */}
         {training.status !== 'published' && (
           <View
             style={[
               styles.statusBadge,
-              training.status === 'draft' ? styles.draftBadge : styles.archivedBadge,
+              {
+                backgroundColor:
+                  training.status === 'draft' ? theme.primary : theme.textMuted,
+              },
             ]}
           >
             <Text style={styles.statusBadgeText}>
@@ -63,6 +111,7 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
 
         {/* Badge de Etapas */}
         <View style={styles.stepsBadge}>
+          <Ionicons name="layers-outline" size={11} color="#FFF" />
           <Text style={styles.stepsBadgeText}>
             {t('catalog.stepsCount', { count: training.total_steps || 0 })}
           </Text>
@@ -70,63 +119,104 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
 
         {/* Badge de Disponibilidade Offline */}
         {isDownloaded && (
-          <View style={styles.offlineBadge}>
+          <View style={[styles.offlineBadge, { backgroundColor: theme.success }]}>
             <Ionicons name="cloud-done" size={11} color="#FFF" />
             <Text style={styles.offlineBadgeText}>{t('catalog.downloadedBadge')}</Text>
           </View>
         )}
-      </View>
+      </TouchableOpacity>
 
-      {/* Conteúdo do Card */}
+      {/* Conteúdo */}
       <View style={styles.body}>
-        {/* Categorias */}
         <View style={styles.categoriesRow}>
           {(training.categories || []).slice(0, 2).map((cat) => (
-            <View key={cat.id} style={[styles.categoryBadge, { backgroundColor: cat.color + '20' }]}>
+            <View
+              key={cat.id}
+              style={[
+                styles.categoryBadge,
+                {
+                  backgroundColor: cat.color + '1A',
+                  borderColor: cat.color + '44',
+                },
+              ]}
+            >
               <Text style={[styles.categoryBadgeText, { color: cat.color }]}>{cat.name}</Text>
             </View>
           ))}
         </View>
 
-        {/* Título do Treinamento */}
-        <Text style={styles.title} numberOfLines={2}>
+        <Text style={[styles.title, { color: theme.text }]} numberOfLines={2}>
           {training.title}
         </Text>
 
-        {/* Média de Avaliação (5 Estrelas) */}
         <View style={styles.ratingRow}>
           <RatingStars average={ratingAverage} count={ratingCount} size={13} />
           {ratingCount > 0 ? (
             <>
-              <Text style={styles.ratingScore}>{ratingAverage.toFixed(1)}</Text>
-              <Text style={styles.ratingCount}>({ratingCount})</Text>
+              <Text style={[styles.ratingScore, { color: theme.primary }]}>
+                {ratingAverage.toFixed(1)}
+              </Text>
+              <Text style={[styles.ratingCount, { color: theme.textSecondary }]}>
+                ({ratingCount})
+              </Text>
             </>
           ) : (
-            <Text style={styles.ratingEmpty}>{t('training.reviews.noRatingsYet')}</Text>
+            <Text style={[styles.ratingEmpty, { color: theme.textMuted }]}>
+              {t('training.reviews.noRatingsYet')}
+            </Text>
           )}
         </View>
 
-        {/* Barra de Progresso */}
+        {/* Barra de Progresso Real */}
         <View style={styles.progressContainer}>
-          <View style={styles.progressBarBackground}>
-            <View style={[styles.progressBarFill, { width: `${progress}%` }]} />
+          <View style={[styles.progressBarBackground, { backgroundColor: theme.surfaceHigh }]}>
+            <View
+              style={[
+                styles.progressBarFill,
+                {
+                  width: `${progress}%`,
+                  backgroundColor: isCompleted ? theme.success : theme.primary,
+                },
+              ]}
+            />
           </View>
-          <Text style={styles.progressText}>
+          <Text
+            style={[
+              styles.progressText,
+              { color: isCompleted ? theme.success : theme.textSecondary },
+            ]}
+          >
             {isCompleted ? t('training.player.completedBadge') : `${progress}%`}
           </Text>
         </View>
 
-        {/* Botões de Ação */}
+        {/* Ações */}
         <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.primaryBtn} onPress={onPress} activeOpacity={0.8}>
+          <TouchableOpacity
+            style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
+            onPress={onPress}
+            activeOpacity={0.82}
+          >
             <Text style={styles.primaryBtnText}>
               {progress > 0 ? t('training.player.continueStudy') : t('training.player.startStudy')}
             </Text>
+            <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
           </TouchableOpacity>
 
           {showAdminActions && onEditPress && (
-            <TouchableOpacity style={styles.editBtn} onPress={onEditPress}>
-              <Text style={styles.editBtnText}>{t('common.edit')}</Text>
+            <TouchableOpacity
+              style={[
+                styles.editBtn,
+                {
+                  borderColor: theme.border,
+                  backgroundColor: theme.surfaceLow,
+                },
+              ]}
+              onPress={onEditPress}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="create-outline" size={15} color={theme.text} />
+              <Text style={[styles.editBtnText, { color: theme.text }]}>{t('common.edit')}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -137,23 +227,19 @@ export const TrainingCard: React.FC<TrainingCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
+    borderRadius: 10,
     overflow: 'hidden',
     marginBottom: 16,
-    // Sombra leve para profundidade sem exagero
-    shadowColor: '#000',
+    shadowColor: '#111c2a',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
     elevation: 1,
   },
   imageContainer: {
-    height: 140,
+    height: 148,
     width: '100%',
-    backgroundColor: '#EEEEEE',
     position: 'relative',
   },
   coverImage: {
@@ -163,15 +249,24 @@ const styles = StyleSheet.create({
   placeholderCover: {
     width: '100%',
     height: '100%',
-    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderBottomWidth: 1,
+  },
+  placeholderIconWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   placeholderText: {
-    color: colors.textInverse,
-    fontWeight: 'bold',
-    fontSize: 14,
-    letterSpacing: 1.5,
+    fontWeight: '700',
+    fontSize: 11,
+    letterSpacing: 1.4,
+    fontFamily: Platform.OS === 'web' ? '"Roboto Mono", monospace' : undefined,
   },
   statusBadge: {
     position: 'absolute',
@@ -179,27 +274,25 @@ const styles = StyleSheet.create({
     left: 10,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 2,
-  },
-  draftBadge: {
-    backgroundColor: '#F39C12',
-  },
-  archivedBadge: {
-    backgroundColor: '#7F8C8D',
+    borderRadius: 5,
   },
   statusBadgeText: {
     color: '#FFF',
     fontSize: 10,
-    fontWeight: 'bold',
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   stepsBadge: {
     position: 'absolute',
     bottom: 8,
     right: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(11, 17, 26, 0.76)',
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 2,
+    paddingVertical: 4,
+    borderRadius: 6,
   },
   stepsBadgeText: {
     color: '#FFF',
@@ -213,10 +306,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#16A34A',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
   },
   offlineBadgeText: {
     color: '#FFF',
@@ -224,18 +316,20 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   body: {
-    padding: 14,
+    padding: 15,
   },
   categoriesRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
     marginBottom: 8,
+    minHeight: 22,
   },
   categoryBadge: {
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 2,
+    borderRadius: 5,
+    borderWidth: 1,
   },
   categoryBadgeText: {
     fontSize: 11,
@@ -243,50 +337,49 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 15,
-    fontWeight: 'bold',
-    color: colors.text,
-    lineHeight: 20,
+    fontWeight: '700',
+    lineHeight: 21,
     marginBottom: 8,
-    minHeight: 40,
+    minHeight: 42,
   },
   ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   ratingScore: {
     fontSize: 12,
-    fontWeight: '800',
-    color: '#B45309',
+    fontWeight: '700',
   },
   ratingCount: {
     fontSize: 11,
-    color: colors.textSecondary,
     fontWeight: '600',
   },
   ratingEmpty: {
     fontSize: 11,
-    color: colors.textMuted,
     fontWeight: '500',
   },
   progressContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     marginBottom: 12,
   },
   progressBarBackground: {
+    flex: 1,
     height: 6,
-    backgroundColor: colors.borderLight,
-    borderRadius: 3,
+    borderRadius: 999,
     overflow: 'hidden',
-    marginBottom: 4,
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: colors.primary,
+    borderRadius: 999,
   },
   progressText: {
     fontSize: 11,
-    color: colors.textSecondary,
+    fontWeight: '700',
+    minWidth: 34,
     textAlign: 'right',
   },
   actionRow: {
@@ -296,26 +389,29 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    backgroundColor: colors.primary,
-    paddingVertical: 8,
-    borderRadius: 3,
+    flexDirection: 'row',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryBtnText: {
-    color: colors.textInverse,
-    fontWeight: 'bold',
+    color: '#FFFFFF',
+    fontWeight: '700',
     fontSize: 13,
   },
   editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     borderWidth: 1,
-    borderColor: colors.border,
     paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 3,
+    paddingHorizontal: 11,
+    borderRadius: 8,
   },
   editBtnText: {
-    color: colors.text,
     fontSize: 13,
     fontWeight: '600',
   },

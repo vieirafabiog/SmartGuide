@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
 
 interface RatingStarsProps {
   average?: number | null;
@@ -17,6 +18,8 @@ export const RatingStars: React.FC<RatingStarsProps> = ({
   count = 0,
   size = 13,
 }) => {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const safeCount = count ?? 0;
   const safeAvg = average ?? 0;
 
@@ -44,7 +47,7 @@ export const RatingStars: React.FC<RatingStarsProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',

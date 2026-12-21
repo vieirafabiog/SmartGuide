@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { checkMobileLicenseAccess } from '@/licensing/licenseGate';
 import type { InstanceInfo, UploadLimits } from '@/types/database';
 
 const STORAGE_KEY_SERVER_URL = '@sg/server_url';
@@ -21,11 +20,10 @@ export class ServerConfigError extends Error {
   readonly code:
     | 'INVALID_URL'
     | 'NETWORK_ERROR'
-    | 'INVALID_RESPONSE'
-    | 'LICENSE_DENIED';
+    | 'INVALID_RESPONSE';
 
   constructor(
-    code: 'INVALID_URL' | 'NETWORK_ERROR' | 'INVALID_RESPONSE' | 'LICENSE_DENIED',
+    code: 'INVALID_URL' | 'NETWORK_ERROR' | 'INVALID_RESPONSE',
     message: string,
   ) {
     super(message);
@@ -169,24 +167,13 @@ export async function discoverInstanceInfo(
 }
 
 /**
- * Validates a BYOS server URL via `/api/v1/instance/info`, evaluates the neutral
- * `licenseGate` hook on native mobile, and persists both URL and `instanceInfo`.
+ * Validates a BYOS server URL via `/api/v1/instance/info` and persists both URL and `instanceInfo`.
  */
 export async function connectToServer(
   rawUrl: string,
 ): Promise<{ serverUrl: string; instanceInfo: InstanceInfo }> {
   const normalizedUrl = normalizeServerUrl(rawUrl);
   const instanceInfo = await discoverInstanceInfo(normalizedUrl);
-
-  if (Platform.OS !== 'web') {
-    const licenseCheck = await checkMobileLicenseAccess(instanceInfo);
-    if (!licenseCheck.allowed) {
-      throw new ServerConfigError(
-        'LICENSE_DENIED',
-        licenseCheck.reason ?? 'Server connection is not permitted',
-      );
-    }
-  }
 
   cachedServerUrl = normalizedUrl;
   cachedInstanceInfo = instanceInfo;

@@ -1,16 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { AccessDeniedView } from '../components/AccessDeniedView';
-import { Footer } from '../components/Footer';
-import { Header } from '../components/Header';
-import { colors } from '../constants/colors';
+import { AppShell } from '../components/AppShell';
+import { CoreButton, PageHeader, SurfaceCard } from '../components/ui/CoreUI';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { getApiBaseUrl } from '../services/serverConfig.service';
 import { canManageInstance } from '../utils/permissions';
 
 export default function SwaggerScreen() {
+  const { t } = useTranslation();
+  const { theme } = useTheme();
   const router = useRouter();
   const { user, isLoading, serverUrl } = useAuth();
   const [apiBaseUrl, setApiBaseUrl] = useState(serverUrl || '');
@@ -33,19 +36,24 @@ export default function SwaggerScreen() {
 
   if (isLoading || !user) {
     return (
-      <View style={[styles.container, { alignItems: 'center', justifyContent: 'center' }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
+      <AppShell>
+        <View style={[styles.center, { backgroundColor: theme.bgCanvas }]}>
+          <ActivityIndicator size="small" color={theme.primary} />
+        </View>
+      </AppShell>
     );
   }
 
   if (!canManageInstance(user)) {
-    return <AccessDeniedView />;
+    return (
+      <AppShell>
+        <AccessDeniedView />
+      </AppShell>
+    );
   }
 
   const docsUrl = `${apiBaseUrl.replace(/\/+$/, '')}/docs`;
-
-  const handleOpenInNewTab = () => {
+  const handleOpen = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(docsUrl, '_blank', 'noopener,noreferrer');
     } else {
@@ -54,126 +62,57 @@ export default function SwaggerScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <Header />
+    <AppShell>
+      <View style={[styles.page, { backgroundColor: theme.bgCanvas }]}>
+        <PageHeader
+          title="API"
+          actions={
+            <>
+              <CoreButton
+                label={t('common.back')}
+                icon="arrow-back"
+                variant="default"
+                onPress={() => router.back()}
+              />
+              <CoreButton
+                label="Abrir em nova guia"
+                icon="open-outline"
+                variant="primary"
+                onPress={handleOpen}
+              />
+            </>
+          }
+        />
 
-      <View style={styles.topBar}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={18} color={colors.text} />
-          <Text style={styles.backBtnText}>Voltar ao Gerenciamento</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.openExternalBtn} onPress={handleOpenInNewTab}>
-          <Ionicons name="open-outline" size={16} color={colors.primaryHover} />
-          <Text style={styles.openExternalBtnText}>Abrir em Nova Guia</Text>
-        </TouchableOpacity>
+        {Platform.OS === 'web' ? (
+          <SurfaceCard padded={false} style={styles.iframeCard}>
+            <iframe
+              src={docsUrl}
+              style={{ width: '100%', height: '100%', border: 'none' }}
+              title="API Documentation"
+            />
+          </SurfaceCard>
+        ) : (
+          <SurfaceCard style={styles.mobileFallback}>
+            <Ionicons name="book-outline" size={44} color={theme.primary} />
+            <Text style={[styles.mobileTitle, { color: theme.textPrimary }]}>OpenAPI / Swagger</Text>
+            <CoreButton label="Abrir no navegador" icon="open-outline" variant="primary" onPress={handleOpen} />
+          </SurfaceCard>
+        )}
       </View>
-
-      {Platform.OS === 'web' ? (
-        <View style={styles.iframeContainer}>
-          <iframe
-            src={docsUrl}
-            style={{
-              width: '100%',
-              height: '100%',
-              border: 'none',
-            }}
-            title="Smart Guide Swagger Documentation"
-          />
-        </View>
-      ) : (
-        <View style={styles.mobileFallback}>
-          <Ionicons name="book-outline" size={64} color={colors.primary} />
-          <Text style={styles.mobileTitle}>Documentação Swagger (OpenAPI)</Text>
-          <Text style={styles.mobileSubtitle}>
-            A documentação interativa com Swagger UI está disponível no navegador.
-          </Text>
-          <TouchableOpacity style={styles.mobileOpenBtn} onPress={handleOpenInNewTab}>
-            <Text style={styles.mobileOpenBtnText}>Abrir Documentação no Navegador</Text>
-            <Ionicons name="open-outline" size={18} color="#FFF" />
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <Footer />
-    </View>
+    </AppShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  page: {
     flex: 1,
-    backgroundColor: colors.background,
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 20,
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  backBtnText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  openExternalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 4,
-    backgroundColor: colors.primaryLight,
-  },
-  openExternalBtnText: {
-    color: colors.primaryHover,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  iframeContainer: {
-    flex: 1,
-  },
-  mobileFallback: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    gap: 12,
-  },
-  mobileTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  mobileSubtitle: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 340,
-  },
-  mobileOpenBtn: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 4,
-  },
-  mobileOpenBtnText: {
-    color: colors.textInverse,
-    fontSize: 14,
-    fontWeight: '700',
-  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  iframeCard: { flex: 1, overflow: 'hidden' },
+  mobileFallback: { alignItems: 'center', gap: 12, paddingVertical: 32 },
+  mobileTitle: { fontSize: 16, fontWeight: '700' },
 });

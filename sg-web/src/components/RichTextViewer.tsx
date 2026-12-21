@@ -1,10 +1,11 @@
 // ==============================================================================
-// Componente: RichTextViewer (Visualizador de Texto Rico)
-// Renderiza blocos HTML sanitizados (cores, destaque, tabelas, citações, código,
-// links externos, links internos entre etapas e mídia inline via {{ image1 }}).
+// Componente: RichTextViewer (Visualizador de Texto Rico Corporativo)
+// Renderiza blocos HTML sanitizados (tipografia, cores, destaque, callouts,
+// checklists, tabelas, citações, código, embeds YouTube/Vimeo, links externos,
+// links entre etapas e mídia inline via {{ image1 }}).
 // ==============================================================================
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Image,
   Linking,
@@ -17,10 +18,16 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
 import type { StepAttachment } from '../types/database';
 import { resolveInlineMediaToken } from '../utils/inlineMedia';
-import { parseRichTextBlocks, type RichTextSpan, type TextAlign } from '../utils/richTextParser';
+import {
+  parseRichTextBlocks,
+  type CalloutTone,
+  type RichTextSpan,
+  type TextAlign,
+} from '../utils/richTextParser';
 
 interface RichTextViewerProps {
   content?: string | null;
@@ -38,7 +45,7 @@ function InlineNativeVideo({ uri }: { uri: string }) {
   return (
     <VideoView
       player={player}
-      style={styles.inlineVideoNative}
+      style={{ width: '100%', height: 220, borderRadius: 8, backgroundColor: '#000' }}
       nativeControls
       contentFit="contain"
     />
@@ -50,6 +57,28 @@ function textAlignStyle(align?: TextAlign) {
   return { textAlign: align } as const;
 }
 
+function toEmbedIframeUrl(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.includes('youtube.com')) {
+      const v = u.searchParams.get('v');
+      if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}`;
+      if (u.pathname.startsWith('/embed/')) return rawUrl;
+    }
+    if (u.hostname === 'youtu.be') {
+      const id = u.pathname.replace(/^\/+/, '');
+      if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}`;
+    }
+    if (u.hostname.includes('vimeo.com')) {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      if (id && /^\d+$/.test(id)) return `https://player.vimeo.com/video/${id}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export const RichTextViewer: React.FC<RichTextViewerProps> = ({
   content,
   attachments = [],
@@ -57,6 +86,8 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
   onNavigateToStep,
   onExpandMedia,
 }) => {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { t } = useTranslation();
   const blocks = parseRichTextBlocks(content || '');
 
@@ -95,6 +126,9 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
         span.italic ? styles.italic : null,
         decorations ? { textDecorationLine: decorations } : null,
         span.code ? styles.inlineCode : null,
+        span.sub || span.sup ? { fontSize: 11 } : null,
+        span.fontSize ? { fontSize: span.fontSize, lineHeight: Math.round(span.fontSize * 1.48) } : null,
+        span.fontFamily ? { fontFamily: span.fontFamily } : null,
         span.color ? { color: span.color } : null,
         span.backgroundColor ? { backgroundColor: span.backgroundColor } : null,
         isInteractiveLink
@@ -122,6 +156,19 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
       );
     });
 
+  const calloutTheme = (tone: CalloutTone) => {
+    switch (tone) {
+      case 'success':
+        return { bg: colors.okBg, border: colors.okBorder, text: colors.okText, icon: 'checkmark-circle-outline' as const };
+      case 'warning':
+        return { bg: colors.warnBg, border: colors.warnBorder, text: colors.warnText, icon: 'warning-outline' as const };
+      case 'danger':
+        return { bg: colors.dangerBg, border: colors.dangerBorder, text: colors.dangerText, icon: 'alert-circle-outline' as const };
+      default:
+        return { bg: colors.infoLight, border: colors.infoBorder, text: colors.infoText, icon: 'information-circle-outline' as const };
+    }
+  };
+
   if (blocks.length === 0) {
     return <Text style={styles.emptyText}>{t('training.player.noContent')}</Text>;
   }
@@ -140,6 +187,57 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
             <Text key={blockKey} style={[styles[block.level], textAlignStyle(block.align)]}>
               {renderSpans(block.spans, blockKey, true)}
             </Text>
+          );
+        }
+
+        if (block.kind === 'callout') {
+          const ct = calloutTheme(block.tone);
+          return (
+            <View
+              key={blockKey}
+              style={[
+                styles.calloutBox,
+                { backgroundColor: ct.bg, borderColor: ct.border, borderLeftColor: ct.text },
+              ]}
+            >
+              <Ionicons name={ct.icon} size={18} color={ct.text} style={{ marginTop: 2 }} />
+              <Text style={[styles.calloutText, { color: colors.textPrimary }]}>
+                {renderSpans(block.spans, blockKey)}
+              </Text>
+            </View>
+          );
+        }
+
+        if (block.kind === 'videoEmbed') {
+          const embedSrc = toEmbedIframeUrl(block.url);
+          return (
+            <View key={blockKey} style={styles.inlineMediaCard}>
+              {Platform.OS === 'web' && embedSrc ? (
+                <iframe
+                  src={embedSrc}
+                  title="Video"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  style={{
+                    width: '100%',
+                    height: 360,
+                    border: 'none',
+                    borderRadius: 6,
+                    backgroundColor: '#0F172A',
+                  }}
+                />
+              ) : (
+                <TouchableOpacity
+                  onPress={() => void Linking.openURL(block.url)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10 }}
+                >
+                  <Ionicons name="logo-youtube" size={20} color={colors.danger} />
+                  <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 13.5 }}>
+                    {block.url}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           );
         }
 
@@ -250,6 +348,23 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
         }
 
         if (block.kind === 'listItem') {
+          if (block.checklist) {
+            return (
+              <View
+                key={blockKey}
+                style={[styles.listRow, { paddingLeft: 6 + block.depth * 18, alignItems: 'center' }]}
+              >
+                <Ionicons
+                  name={block.checked ? 'checkbox' : 'square-outline'}
+                  size={17}
+                  color={block.checked ? colors.success : colors.primary}
+                />
+                <Text style={[styles.listContent, textAlignStyle(block.align)]}>
+                  {renderSpans(block.spans, blockKey)}
+                </Text>
+              </View>
+            );
+          }
           const marker = block.ordered ? `${block.index}.` : '•';
           return (
             <View
@@ -281,174 +396,151 @@ export const RichTextViewer: React.FC<RichTextViewerProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    marginVertical: 4,
-    gap: 10,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    fontStyle: 'italic',
-  },
-  paragraph: {
-    fontSize: 15,
-    color: colors.text,
-    lineHeight: 23,
-  },
-  h1: {
-    fontSize: 21,
-    fontWeight: 'bold',
-    color: colors.text,
-    lineHeight: 29,
-    marginTop: 4,
-    marginBottom: 2,
-  },
-  h2: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
-    lineHeight: 26,
-    marginTop: 4,
-    marginBottom: 2,
-  },
-  h3: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.primaryHover,
-    lineHeight: 24,
-    marginTop: 2,
-  },
-  bold: {
-    fontWeight: 'bold',
-  },
-  italic: {
-    fontStyle: 'italic',
-  },
-  inlineCode: {
-    fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
-    backgroundColor: '#F1F5F9',
-    color: '#0F172A',
-    fontSize: 13,
-  },
-  hrLine: {
-    height: 1,
-    backgroundColor: colors.borderLight,
-    marginVertical: 6,
-  },
-  blockquoteBox: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.primary,
-    backgroundColor: '#FFFBEB',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 4,
-  },
-  blockquoteText: {
-    fontSize: 14,
-    color: colors.text,
-    lineHeight: 21,
-  },
-  codeBlockBox: {
-    backgroundColor: '#0F172A',
-    borderRadius: 6,
-    padding: 12,
-  },
-  codeBlockText: {
-    fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
-    fontSize: 13,
-    color: '#E2E8F0',
-    lineHeight: 20,
-  },
-  tableWrapper: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 6,
-    overflow: 'hidden',
-    backgroundColor: colors.surface,
-  },
-  tableRow: {
-    flexDirection: 'row',
-  },
-  tableHeaderRow: {
-    backgroundColor: '#F1F5F9',
-  },
-  tableCell: {
-    flex: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  tableCellBorderRight: {
-    borderRightWidth: 1,
-    borderRightColor: colors.borderLight,
-  },
-  tableCellBorderBottom: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
-  },
-  tableCellText: {
-    fontSize: 13,
-    color: colors.text,
-    lineHeight: 19,
-  },
-  tableHeaderText: {
-    fontWeight: '700',
-  },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  listMarker: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: colors.primary,
-    lineHeight: 23,
-    minWidth: 18,
-  },
-  listContent: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.text,
-    lineHeight: 23,
-  },
-  inlineMediaCard: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 8,
-    padding: 8,
-    gap: 6,
-  },
-  inlineImage: {
-    width: '100%',
-    height: 280,
-    borderRadius: 6,
-    backgroundColor: '#F1F5F9',
-  },
-  inlineVideoNative: {
-    width: '100%',
-    height: 240,
-    borderRadius: 6,
-    backgroundColor: '#0F172A',
-  },
-  inlineCaption: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  missingMediaBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    alignSelf: 'flex-start',
-  },
-  missingMediaText: {
-    fontSize: 12,
-    color: colors.textMuted,
-  },
-});
+const createStyles = (colors: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      marginVertical: 4,
+      gap: 10,
+    },
+    emptyText: {
+      fontSize: 14,
+      color: colors.textSecondary,
+      fontStyle: 'italic',
+    },
+    paragraph: {
+      fontSize: 15,
+      color: colors.text,
+      lineHeight: 23,
+    },
+    h1: {
+      fontSize: 23,
+      fontWeight: 'bold',
+      color: colors.text,
+      lineHeight: 31,
+      marginTop: 6,
+      marginBottom: 2,
+    },
+    h2: {
+      fontSize: 19,
+      fontWeight: '700',
+      color: colors.text,
+      lineHeight: 27,
+      marginTop: 4,
+      marginBottom: 2,
+    },
+    h3: {
+      fontSize: 16.5,
+      fontWeight: '700',
+      color: colors.primaryHover,
+      lineHeight: 24,
+      marginTop: 2,
+    },
+    h4: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      lineHeight: 22,
+      marginTop: 2,
+    },
+    bold: { fontWeight: 'bold' },
+    italic: { fontStyle: 'italic' },
+    inlineCode: {
+      fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
+      backgroundColor: colors.surfaceHigh,
+      color: colors.textPrimary,
+      fontSize: 13,
+    },
+    hrLine: {
+      height: 1,
+      backgroundColor: colors.borderLight,
+      marginVertical: 8,
+    },
+    calloutBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      borderWidth: 1,
+      borderLeftWidth: 4,
+      borderRadius: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+    },
+    calloutText: {
+      flex: 1,
+      fontSize: 14,
+      lineHeight: 21,
+    },
+    blockquoteBox: {
+      borderLeftWidth: 3,
+      borderLeftColor: colors.primary,
+      backgroundColor: colors.warnBg,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 4,
+    },
+    blockquoteText: {
+      fontSize: 14,
+      color: colors.text,
+      lineHeight: 21,
+    },
+    codeBlockBox: {
+      backgroundColor: '#0F172A',
+      borderRadius: 6,
+      padding: 12,
+    },
+    codeBlockText: {
+      fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
+      fontSize: 13,
+      color: '#E2E8F0',
+      lineHeight: 20,
+    },
+    tableWrapper: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      overflow: 'hidden',
+      backgroundColor: colors.surface,
+    },
+    tableRow: { flexDirection: 'row' },
+    tableHeaderRow: { backgroundColor: colors.surfaceHigh },
+    tableCell: { flex: 1, paddingHorizontal: 10, paddingVertical: 8 },
+    tableCellBorderRight: { borderRightWidth: 1, borderRightColor: colors.borderLight },
+    tableCellBorderBottom: { borderBottomWidth: 1, borderBottomColor: colors.borderLight },
+    tableCellText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+    tableHeaderText: { fontWeight: '700' },
+    listRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    listMarker: {
+      fontSize: 15,
+      fontWeight: 'bold',
+      color: colors.primary,
+      lineHeight: 23,
+      minWidth: 18,
+    },
+    listContent: { flex: 1, fontSize: 15, color: colors.text, lineHeight: 23 },
+    inlineMediaCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      borderRadius: 8,
+      padding: 8,
+      gap: 6,
+    },
+    inlineImage: {
+      width: '100%',
+      height: 280,
+      borderRadius: 6,
+      backgroundColor: colors.surfaceHigh,
+    },
+    inlineCaption: { fontSize: 12, color: colors.textSecondary, textAlign: 'center' },
+    missingMediaBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceHigh,
+      borderRadius: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      alignSelf: 'flex-start',
+    },
+    missingMediaText: { fontSize: 12, color: colors.textMuted },
+  });

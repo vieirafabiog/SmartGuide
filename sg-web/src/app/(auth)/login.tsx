@@ -18,13 +18,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Footer } from '../../components/Footer';
 import { LanguageSelector } from '../../components/LanguageSelector';
 import { APP_CONFIG } from '../../constants/app';
-import { colors } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import { getPinnedApiUrl } from '../../services/serverConfig.service';
+import { storageService } from '../../services/storage.service';
 
 export default function LoginScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const { theme, isDark, toggleTheme } = useTheme();
   const { error: oauthErrorParam } = useLocalSearchParams<{ error?: string | string[] }>();
   const {
     instanceInfo,
@@ -36,8 +38,8 @@ export default function LoginScreen() {
   } = useAuth();
   const insets = useSafeAreaInsets();
 
-  const topPadding = Platform.OS !== 'web' ? insets.top + 16 : 20;
-  const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 16 : 20;
+  const topPadding = Platform.OS !== 'web' ? insets.top + 16 : 24;
+  const bottomPadding = Platform.OS !== 'web' ? insets.bottom + 16 : 24;
 
   const [isSignUpMode, setIsSignUpMode] = useState(false);
   const [name, setName] = useState('');
@@ -45,6 +47,23 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [resolvedLogoUrl, setResolvedLogoUrl] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadLogo() {
+      if (instanceInfo?.logoUrl) {
+        const uri = await storageService.resolveMediaUrl(instanceInfo.logoUrl);
+        if (!cancelled) setResolvedLogoUrl(uri);
+      } else if (!cancelled) {
+        setResolvedLogoUrl('');
+      }
+    }
+    void loadLogo();
+    return () => {
+      cancelled = true;
+    };
+  }, [instanceInfo?.logoUrl]);
 
   const pinnedApiUrl = getPinnedApiUrl();
   const canSwitchServer = Platform.OS !== 'web' && !pinnedApiUrl;
@@ -121,7 +140,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
@@ -132,25 +151,71 @@ export default function LoginScreen() {
             { paddingTop: topPadding, paddingBottom: bottomPadding },
           ]}
         >
-          <View style={styles.card}>
-            <LanguageSelector compact />
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.borderLight,
+              },
+            ]}
+          >
+            <View style={styles.topUtilityRow}>
+              <View />
+
+              <View style={styles.topUtilityRight}>
+                <TouchableOpacity
+                  style={[
+                    styles.themeBtn,
+                    {
+                      backgroundColor: theme.surfaceLow,
+                      borderColor: theme.borderLight,
+                    },
+                  ]}
+                  onPress={toggleTheme}
+                  accessibilityLabel="Alternar tema"
+                >
+                  <Ionicons
+                    name={isDark ? 'sunny-outline' : 'moon-outline'}
+                    size={16}
+                    color={isDark ? theme.primaryBright : theme.textSecondary}
+                  />
+                </TouchableOpacity>
+                <LanguageSelector compact />
+              </View>
+            </View>
+
             <View style={styles.header}>
               <Image
                 source={
-                  instanceInfo?.logoUrl
-                    ? { uri: instanceInfo.logoUrl }
+                  resolvedLogoUrl
+                    ? { uri: resolvedLogoUrl }
                     : require('../../../assets/icon.png')
                 }
                 style={styles.logoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.title}>{instanceInfo?.name || APP_CONFIG.name}</Text>
-              <Text style={styles.subtitle}>{t('auth.welcomeSubtitle')}</Text>
+              <Text style={[styles.title, { color: theme.text }]}>
+                {instanceInfo?.name || APP_CONFIG.name}
+              </Text>
+              <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                {t('auth.welcomeSubtitle')}
+              </Text>
             </View>
 
             {displayedError && (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{displayedError}</Text>
+              <View
+                style={[
+                  styles.errorBox,
+                  {
+                    backgroundColor: theme.dangerLight,
+                    borderColor: theme.dangerBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.errorText, { color: theme.dangerText }]}>
+                  {displayedError}
+                </Text>
               </View>
             )}
 
@@ -158,11 +223,18 @@ export default function LoginScreen() {
               <>
                 {isSignUpMode && (
                   <View style={styles.inputGroup}>
-                    <Text style={styles.label}>{t('auth.name')}</Text>
+                    <Text style={[styles.label, { color: theme.text }]}>{t('auth.name')}</Text>
                     <TextInput
-                      style={styles.input}
+                      style={[
+                        styles.input,
+                        {
+                          backgroundColor: theme.inputBg,
+                          borderColor: theme.border,
+                          color: theme.text,
+                        },
+                      ]}
                       placeholder={t('auth.namePlaceholder')}
-                      placeholderTextColor={colors.textMuted}
+                      placeholderTextColor={theme.textMuted}
                       value={name}
                       onChangeText={setName}
                     />
@@ -170,11 +242,18 @@ export default function LoginScreen() {
                 )}
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>{t('auth.email')}</Text>
+                  <Text style={[styles.label, { color: theme.text }]}>{t('auth.email')}</Text>
                   <TextInput
-                    style={styles.input}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.inputBg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      },
+                    ]}
                     placeholder={t('auth.emailPlaceholder')}
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="none"
                     keyboardType="email-address"
                     value={email}
@@ -183,31 +262,51 @@ export default function LoginScreen() {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>{t('auth.password')}</Text>
+                  <Text style={[styles.label, { color: theme.text }]}>{t('auth.password')}</Text>
                   <TextInput
-                    style={styles.input}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.inputBg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      },
+                    ]}
                     placeholder={t('auth.passwordPlaceholder')}
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={theme.textMuted}
                     secureTextEntry
                     value={password}
                     onChangeText={setPassword}
+                    onSubmitEditing={() => void handleSubmit()}
                   />
                 </View>
 
                 <TouchableOpacity
-                  style={styles.loginBtn}
+                  style={[styles.loginBtn, { backgroundColor: theme.primary }]}
                   onPress={() => void handleSubmit()}
                   disabled={loading}
-                  activeOpacity={0.8}
+                  activeOpacity={0.85}
                 >
                   {loading ? (
-                    <ActivityIndicator color={colors.textInverse} size="small" />
+                    <ActivityIndicator color="#FFFFFF" size="small" />
                   ) : (
                     <Text style={styles.loginBtnText}>
                       {isSignUpMode ? t('auth.signUpButton') : t('auth.signInButton')}
                     </Text>
                   )}
                 </TouchableOpacity>
+
+                {!isSignUpMode ? (
+                  <TouchableOpacity
+                    style={styles.toggleBtn}
+                    onPress={() => router.push('/(auth)/forgot-password' as any)}
+                    disabled={loading}
+                  >
+                    <Text style={[styles.toggleBtnText, { color: theme.textSecondary }]}>
+                      {t('forgotPassword.link')}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
 
                 {allowPublicSignup && (
                   <TouchableOpacity
@@ -218,7 +317,7 @@ export default function LoginScreen() {
                     }}
                     disabled={loading}
                   >
-                    <Text style={styles.toggleBtnText}>
+                    <Text style={[styles.toggleBtnText, { color: theme.primary }]}>
                       {isSignUpMode ? t('auth.loginTab') : t('auth.signUpTab')}
                     </Text>
                   </TouchableOpacity>
@@ -230,41 +329,59 @@ export default function LoginScreen() {
               <View style={styles.oauthSection}>
                 {showEmailPassword && (
                   <View style={styles.dividerRow}>
-                    <View style={styles.dividerLine} />
-                    <Text style={styles.dividerText}>{t('auth.orContinueWith')}</Text>
-                    <View style={styles.dividerLine} />
+                    <View style={[styles.dividerLine, { backgroundColor: theme.borderLight }]} />
+                    <Text style={[styles.dividerText, { color: theme.textMuted }]}>
+                      {t('auth.orContinueWith')}
+                    </Text>
+                    <View style={[styles.dividerLine, { backgroundColor: theme.borderLight }]} />
                   </View>
                 )}
 
                 {showGoogle && (
                   <TouchableOpacity
-                    style={styles.oauthBtn}
+                    style={[
+                      styles.oauthBtn,
+                      {
+                        borderColor: theme.border,
+                        backgroundColor: theme.surfaceLow,
+                      },
+                    ]}
                     onPress={() => void handleSocialLogin('google')}
                     disabled={loading}
                   >
                     <Ionicons
                       name="logo-google"
                       size={18}
-                      color={colors.text}
+                      color={theme.text}
                       style={styles.oauthIcon}
                     />
-                    <Text style={styles.oauthBtnText}>{t('auth.continueWithGoogle')}</Text>
+                    <Text style={[styles.oauthBtnText, { color: theme.text }]}>
+                      {t('auth.continueWithGoogle')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
                 {showMicrosoft && (
                   <TouchableOpacity
-                    style={styles.oauthBtn}
+                    style={[
+                      styles.oauthBtn,
+                      {
+                        borderColor: theme.border,
+                        backgroundColor: theme.surfaceLow,
+                      },
+                    ]}
                     onPress={() => void handleSocialLogin('microsoft')}
                     disabled={loading}
                   >
                     <Ionicons
                       name="logo-microsoft"
                       size={18}
-                      color={colors.text}
+                      color={theme.text}
                       style={styles.oauthIcon}
                     />
-                    <Text style={styles.oauthBtnText}>{t('auth.continueWithMicrosoft')}</Text>
+                    <Text style={[styles.oauthBtnText, { color: theme.text }]}>
+                      {t('auth.continueWithMicrosoft')}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -276,7 +393,7 @@ export default function LoginScreen() {
                 onPress={() => router.push('/(auth)/connect-server')}
                 disabled={loading}
               >
-                <Text style={styles.switchServerText}>
+                <Text style={[styles.switchServerText, { color: theme.textSecondary }]}>
                   Alterar servidor ({serverUrl || 'não configurado'})
                 </Text>
               </TouchableOpacity>
@@ -293,7 +410,6 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: colors.background,
   },
   keyboardView: {
     flex: 1,
@@ -307,88 +423,109 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    padding: 28,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    borderRadius: 12,
+    padding: 26,
+    shadowColor: '#111c2a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
     elevation: 2,
+  },
+  topUtilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  topUtilityRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moduleBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  moduleBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    fontFamily: Platform.OS === 'web' ? '"Roboto Mono", monospace' : undefined,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   logoImage: {
-    width: 64,
-    height: 64,
+    width: 58,
+    height: 58,
+    borderRadius: 12,
     marginBottom: 12,
   },
   title: {
     fontSize: 22,
-    fontWeight: 'bold',
-    color: colors.text,
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   subtitle: {
     fontSize: 13,
-    color: colors.textSecondary,
     marginTop: 4,
     textAlign: 'center',
   },
   errorBox: {
-    backgroundColor: colors.dangerLight,
     borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: 3,
+    borderRadius: 8,
     padding: 10,
     marginBottom: 16,
   },
   errorText: {
-    color: colors.danger,
     fontSize: 13,
     textAlign: 'center',
+    fontWeight: '500',
   },
   inputGroup: {
-    marginBottom: 16,
+    marginBottom: 14,
   },
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: colors.text,
     marginBottom: 6,
   },
   input: {
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 3,
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: colors.text,
   },
   loginBtn: {
-    backgroundColor: colors.primary,
     paddingVertical: 12,
-    borderRadius: 3,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
+    marginTop: 6,
   },
   loginBtnText: {
-    color: colors.textInverse,
-    fontWeight: 'bold',
-    fontSize: 15,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14.5,
   },
   toggleBtn: {
     marginTop: 12,
     alignItems: 'center',
   },
   toggleBtnText: {
-    color: colors.primary,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -403,29 +540,24 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: colors.borderLight,
   },
   dividerText: {
     marginHorizontal: 10,
     fontSize: 12,
-    color: colors.textSecondary,
   },
   oauthBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 3,
+    borderRadius: 8,
     paddingVertical: 11,
     marginTop: 8,
-    backgroundColor: colors.surface,
   },
   oauthIcon: {
     marginRight: 8,
   },
   oauthBtnText: {
-    color: colors.text,
     fontWeight: '600',
     fontSize: 14,
   },
@@ -434,7 +566,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   switchServerText: {
-    color: colors.textSecondary,
     fontSize: 12,
     textDecorationLine: 'underline',
   },

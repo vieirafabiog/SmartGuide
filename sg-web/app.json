@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "experiments": {
       "typedRoutes": true
     },
@@ -50,7 +50,6 @@
       ],
       "expo-router",
       "expo-status-bar",
-      "expo-sqlite",
       "expo-font",
       "expo-sharing",
       "expo-asset",

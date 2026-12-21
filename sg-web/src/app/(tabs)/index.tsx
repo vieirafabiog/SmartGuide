@@ -1,451 +1,512 @@
-// ==============================================================================
-// Tela Principal: Treinamentos (HomeScreen)
-// Réplica aprimorada do Power Apps com filtro de categorias, busca e cards
-// ==============================================================================
-
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
-  ActivityIndicator,
-  RefreshControl,
+  Text,
+  View,
   useWindowDimensions,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../../constants/colors';
 import { useAuth } from '../../context/AuthContext';
-import { trainingsService } from '../../services/trainings.service';
-import { categoriesService } from '../../services/categories.service';
-import { Training, Category } from '../../types/database';
-import { TrainingCard } from '../../components/TrainingCard';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { offlineService } from '../../services/offline.service';
+import { useTheme } from '../../context/ThemeContext';
+import {
+  assignmentsService,
+  type MyAssignmentItem,
+  type MyAssignmentsSummary,
+} from '../../services/assignments.service';
+import { certificatesService, type CertificateItem } from '../../services/certificates.service';
+import {
+  CoreButton,
+  CoreInput,
+  DataTable,
+  FilterBar,
+  KpiCard,
+  PageHeader,
+  SectionCard,
+  StatusPill,
+  type DataTableColumn,
+} from '../../components/ui/CoreUI';
 
-export default function HomeScreen() {
+type StatusFilter = 'all' | 'mandatory' | 'overdue' | 'completed';
+
+export default function MyLearningScreen() {
   const { t } = useTranslation();
-  const router = useRouter();
   const { user } = useAuth();
+  const { theme } = useTheme();
+  const router = useRouter();
   const { width } = useWindowDimensions();
 
-  const [trainings, setTrainings] = useState<Training[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [searchText, setSearchText] = useState('');
-  const [debouncedSearchText, setDebouncedSearchText] = useState('');
-  const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
+  const [assignments, setAssignments] = useState<MyAssignmentItem[]>([]);
+  const [summary, setSummary] = useState<MyAssignmentsSummary>({
+    total: 0,
+    pending: 0,
+    inProgress: 0,
+    overdue: 0,
+    completed: 0,
+  });
+  const [recentCerts, setRecentCerts] = useState<CertificateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [isOfflineMode, setIsOfflineMode] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<StatusFilter>('all');
 
-  const loadDownloadedStatus = async () => {
+  const canCreate = user?.role === 'admin' || user?.role === 'creator';
+  const isWide = width >= 900;
+
+  const loadData = useCallback(async () => {
     try {
-      const idx = await AsyncStorage.getItem('@smartguide_offline_trainings_index');
-      if (idx) {
-        setDownloadedIds(JSON.parse(idx));
-      } else {
-        setDownloadedIds([]);
-      }
+      const [assignRes, certRes] = await Promise.all([
+        assignmentsService.listMine(),
+        certificatesService.listMine().catch(() => ({ certificates: [] })),
+      ]);
+      setAssignments(assignRes.assignments);
+      setSummary(assignRes.summary);
+      setRecentCerts(certRes.certificates);
     } catch {
-      setDownloadedIds([]);
-    }
-  };
-
-  // Efeito DelayOutput: aguarda 400ms após o usuário parar de digitar antes de disparar a busca
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedSearchText(searchText);
-    }, 400);
-
-    return () => {
-      clearTimeout(handler);
-    };
-  }, [searchText]);
-
-  // Calcula número de colunas responsivo
-  const isWebWide = width >= 900;
-  const isTablet = width >= 600 && width < 900;
-  const cardWidth = isWebWide ? '31.5%' : isTablet ? '48%' : '100%';
-
-  // Carrega as categorias da instância
-  const loadCategories = async () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return;
-      }
-      const data = await categoriesService.getCategories();
-      setCategories(data);
-    } catch (error) {
-      console.error('Erro ao carregar categorias:', error);
-    }
-  };
-
-  // Carrega os treinamentos disponíveis (com suporte offline instantâneo)
-  const loadTrainings = useCallback(async () => {
-    try {
-      setLoading(true);
-
-      // 1. Carrega imediatamente os treinamentos baixados offline
-      const offlineTrainings = await offlineService.getAllOfflineTrainings();
-      if (offlineTrainings.length > 0) {
-        setDownloadedIds(offlineTrainings.map((t) => t.id));
-      }
-
-      // Se comprovadamente sem conexão, exibe imediatamente os offline sem esperar rede
-      const isDefinitelyOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      if (isDefinitelyOffline) {
-        setIsOfflineMode(true);
-        if (offlineTrainings.length > 0) {
-          setTrainings(offlineTrainings);
-        }
-        setLoading(false);
-        setRefreshing(false);
-        return;
-      }
-
-      // 2. Busca online com timeout de segurança (3.5 segundos)
-      const timeoutPromise = new Promise<{ isTimeout: true }>((resolve) =>
-        setTimeout(() => resolve({ isTimeout: true }), 3500)
-      );
-
-      const fetchPromise = trainingsService.getTrainings({
-        categoryId: selectedCategoryId ?? undefined,
-        search: debouncedSearchText || undefined,
-        status: 'published',
-      });
-
-      const raceRes = await Promise.race([fetchPromise, timeoutPromise]);
-
-      if (!Array.isArray(raceRes) && 'isTimeout' in raceRes) {
-        console.warn('[HomeScreen] Rede lenta ou inacessível. Ativando exibição offline.');
-        setIsOfflineMode(true);
-        if (offlineTrainings.length > 0) {
-          setTrainings(offlineTrainings);
-        }
-      } else {
-        setIsOfflineMode(false);
-        const fetched = Array.isArray(raceRes) ? raceRes : [];
-        if (fetched.length > 0) {
-          setTrainings(fetched);
-        } else if (offlineTrainings.length > 0 && !selectedCategoryId && !debouncedSearchText) {
-          setTrainings(offlineTrainings);
-        } else {
-          setTrainings(fetched);
-        }
-      }
-    } catch (error) {
-      console.error('Erro ao carregar treinamentos:', error);
-      const offlineTrainings = await offlineService.getAllOfflineTrainings();
-      if (offlineTrainings.length > 0) {
-        setTrainings(offlineTrainings);
-        setIsOfflineMode(true);
-      }
+      // Keep current state on transient failure
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedCategoryId, debouncedSearchText]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadCategories();
-        void loadDownloadedStatus();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      void loadTrainings();
-      void loadDownloadedStatus();
-    }, [loadTrainings]),
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const urgentItems = useMemo(
+    () =>
+      assignments
+        .filter((a) => a.status === 'overdue' || (a.isMandatory && a.status !== 'completed'))
+        .slice(0, 4),
+    [assignments],
   );
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadCategories();
-    loadDownloadedStatus();
-    loadTrainings();
+  const filtered = useMemo(() => {
+    return assignments.filter((item) => {
+      if (filter === 'mandatory' && !item.isMandatory) return false;
+      if (filter === 'overdue' && item.status !== 'overdue') return false;
+      if (filter === 'completed' && item.status !== 'completed') return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        if (!item.title.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }, [assignments, filter, search]);
+
+  const renderStatus = (item: MyAssignmentItem) => {
+    if (item.status === 'completed') {
+      return <StatusPill label={t('learning.statusCompleted')} tone="ok" />;
+    }
+    if (item.status === 'overdue') {
+      return <StatusPill label={t('learning.statusOverdue')} tone="danger" />;
+    }
+    if (item.status === 'in_progress') {
+      return <StatusPill label={t('learning.statusInProgress')} tone="warn" />;
+    }
+    return <StatusPill label={t('learning.statusPending')} tone="neutral" />;
   };
+
+  const columns: DataTableColumn<MyAssignmentItem>[] = [
+    {
+      key: 'title',
+      header: t('learning.colTraining'),
+      flex: 2.2,
+      render: (row) => (
+        <View style={{ gap: 2 }}>
+          <Text style={[styles.rowTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+            {row.title}
+          </Text>
+          {row.categoryName ? (
+            <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+              {row.categoryName}
+            </Text>
+          ) : null}
+        </View>
+      ),
+    },
+    {
+      key: 'type',
+      header: t('learning.colType'),
+      width: 115,
+      render: (row) => (
+        <StatusPill
+          label={row.isMandatory ? t('learning.mandatory') : t('learning.optional')}
+          tone={row.isMandatory ? 'primary' : 'neutral'}
+        />
+      ),
+    },
+    {
+      key: 'dueDate',
+      header: t('learning.colDueDate'),
+      width: 115,
+      render: (row) => (
+        <Text style={[styles.cellText, { color: theme.textSecondary }]}>
+          {row.dueDate ? new Date(row.dueDate).toLocaleDateString() : '—'}
+        </Text>
+      ),
+    },
+    {
+      key: 'progress',
+      header: t('learning.colProgress'),
+      width: 130,
+      render: (row) => (
+        <View style={styles.progressCell}>
+          <View style={[styles.progressTrack, { backgroundColor: theme.bgElevated }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${row.progressPercent}%`,
+                  backgroundColor: row.status === 'completed' ? theme.success : theme.primary,
+                },
+              ]}
+            />
+          </View>
+          <Text style={[styles.progressText, { color: theme.textSecondary }]}>
+            {row.progressPercent}%
+          </Text>
+        </View>
+      ),
+    },
+    {
+      key: 'status',
+      header: t('learning.colStatus'),
+      width: 120,
+      render: renderStatus,
+    },
+    {
+      key: 'actions',
+      header: t('learning.colActions'),
+      width: 150,
+      align: 'right',
+      render: (row) => (
+        <View style={styles.rowActions}>
+          <CoreButton
+            label={
+              row.status === 'completed'
+                ? t('learning.actionReview')
+                : row.progressPercent > 0
+                  ? t('learning.actionContinue')
+                  : t('learning.actionStart')
+            }
+            size="sm"
+            variant={row.status === 'completed' ? 'ghost' : 'tonal'}
+            onPress={() => router.push(`/training/${row.trainingId}` as any)}
+          />
+          {row.certificateCode ? (
+            <CoreButton
+              icon="ribbon-outline"
+              size="sm"
+              variant="ghost"
+              onPress={() => router.push(`/verify/${row.certificateCode}` as any)}
+            />
+          ) : null}
+        </View>
+      ),
+    },
+  ];
 
   return (
     <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.contentContainer}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      style={[styles.page, { backgroundColor: theme.bgCanvas }]}
+      contentContainerStyle={styles.pageContent}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => {
+            setRefreshing(true);
+            void loadData();
+          }}
+        />
+      }
     >
-      {/* Banner de Boas-Vindas */}
-      <View style={styles.banner}>
-        <View>
-          <Text style={styles.greetingTitle}>{t('home.greeting', { name: user?.name || 'User' })}</Text>
-          <Text style={styles.greetingSubtitle}>{t('catalog.subtitle')}</Text>
-        </View>
+      <PageHeader
+        title={t('learning.title')}
+        actions={
+          <>
+            <CoreButton
+              label={t('learning.exploreCatalog')}
+              variant="default"
+              onPress={() => router.push('/catalog' as any)}
+            />
+            {canCreate ? (
+              <CoreButton
+                label={t('learning.newTraining')}
+                icon="add"
+                variant="primary"
+                onPress={() => router.push('/training/create' as any)}
+              />
+            ) : null}
+          </>
+        }
+      />
 
-        {/* Botão de Criação para Administradores e Criadores */}
-        {(user?.role === 'admin' || user?.role === 'creator') && (
-          <TouchableOpacity
-            style={styles.newTrainingBtn}
-            onPress={() => router.push('/training/create')}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="add" size={18} color={colors.textInverse} />
-            <Text style={styles.newTrainingBtnText}>{t('training.create.title')}</Text>
-          </TouchableOpacity>
-        )}
+      <View style={styles.kpiGrid}>
+        <KpiCard
+          label={t('learning.pending')}
+          value={summary.pending + summary.inProgress}
+          hint={t('learning.pendingHint', { inProgress: summary.inProgress })}
+          icon="time-outline"
+          accentColor={theme.primary}
+        />
+        <KpiCard
+          label={t('learning.overdue')}
+          value={summary.overdue}
+          hint={t('learning.overdueHint')}
+          icon="alert-circle-outline"
+          accentColor={theme.danger}
+        />
+        <KpiCard
+          label={t('learning.completed')}
+          value={summary.completed}
+          hint={t('learning.completedHint')}
+          icon="checkmark-circle-outline"
+          accentColor={theme.success}
+        />
+        <KpiCard
+          label={t('learning.certificates')}
+          value={recentCerts.length}
+          hint={t('learning.certsHint')}
+          icon="ribbon-outline"
+          accentColor={theme.info}
+        />
       </View>
 
-      {/* Banner de Modo Offline */}
-      {isOfflineMode && (
-        <View style={styles.offlineBanner}>
-          <Ionicons name="cloud-offline" size={18} color="#FFF" />
-          <Text style={styles.offlineBannerText}>{t('catalog.offlineModeBanner')}</Text>
-        </View>
-      )}
-
-      {/* Barra de Pesquisa e Filtros */}
-      <View style={styles.filterSection}>
-        {/* Campo de Busca */}
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={18} color={colors.textSecondary} style={{ marginRight: 8 }} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={t('catalog.searchPlaceholder')}
-            placeholderTextColor={colors.textMuted}
-            value={searchText}
-            onChangeText={setSearchText}
-          />
-          {searchText.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchText('')}>
-              <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Pílulas de Categorias */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.categoryPills}
+      <View style={[styles.twoCol, !isWide && styles.twoColStack]}>
+        <SectionCard
+          title={t('learning.alertsTitle')}
+          subtitle={t('learning.alertsSubtitle')}
+          icon="calendar-outline"
+          actionLabel={t('learning.viewAll')}
+          onAction={() => setFilter('overdue')}
+          style={{ flex: 1 }}
         >
-          <TouchableOpacity
-            style={[styles.pill, selectedCategoryId === null && styles.pillActive]}
-            onPress={() => setSelectedCategoryId(null)}
-          >
-            <Text
-              style={[styles.pillText, selectedCategoryId === null && styles.pillTextActive]}
-            >
-              {t('catalog.allCategories')}
+          {urgentItems.length === 0 ? (
+            <Text style={[styles.emptySectionText, { color: theme.textMuted }]}>
+              {t('learning.noAlerts')}
             </Text>
-          </TouchableOpacity>
+          ) : (
+            <View style={styles.sectionList}>
+              {urgentItems.map((item, idx) => (
+                <Pressable
+                  key={item.assignmentId}
+                  onPress={() => router.push(`/training/${item.trainingId}` as any)}
+                  style={[
+                    styles.sectionListItem,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle, paddingTop: 10 },
+                  ]}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[styles.linkTitle, { color: theme.primary }]} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+                      {item.dueDate
+                        ? `${t('learning.colDueDate')}: ${new Date(item.dueDate).toLocaleDateString()}`
+                        : `${item.progressPercent}%`}
+                    </Text>
+                  </View>
+                  {renderStatus(item)}
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </SectionCard>
 
-          {categories.map((cat) => {
-            const isSelected = selectedCategoryId === cat.id;
-            return (
-              <TouchableOpacity
-                key={cat.id}
-                style={[
-                  styles.pill,
-                  isSelected && { backgroundColor: cat.color, borderColor: cat.color },
-                ]}
-                onPress={() => setSelectedCategoryId(isSelected ? null : cat.id)}
-              >
-                <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>
-                  {cat.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        <SectionCard
+          title={t('learning.recentCertsTitle')}
+          subtitle={t('learning.recentCertsSubtitle')}
+          icon="ribbon-outline"
+          actionLabel={t('learning.viewAll')}
+          onAction={() => router.push('/certificates' as any)}
+          style={{ flex: 1 }}
+        >
+          {recentCerts.length === 0 ? (
+            <Text style={[styles.emptySectionText, { color: theme.textMuted }]}>
+              {t('learning.noCerts')}
+            </Text>
+          ) : (
+            <View style={styles.sectionList}>
+              {recentCerts.slice(0, 4).map((cert, idx) => (
+                <Pressable
+                  key={cert.id}
+                  onPress={() => router.push(`/verify/${cert.code}` as any)}
+                  style={[
+                    styles.sectionListItem,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle, paddingTop: 10 },
+                  ]}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[styles.linkTitle, { color: theme.primary }]} numberOfLines={1}>
+                      {cert.trainingTitle}
+                    </Text>
+                    <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+                      {new Date(cert.issuedAt).toLocaleDateString()} · {cert.code}
+                    </Text>
+                  </View>
+                  <StatusPill label={t('learning.statusCompleted')} tone="ok" />
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </SectionCard>
       </View>
 
-      {/* Grid de Cards de Treinamento */}
+      <FilterBar>
+        <CoreInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder={t('learning.searchPlaceholder')}
+          style={styles.searchInput}
+        />
+        {(
+          [
+            { key: 'all', label: t('learning.filterAll') },
+            { key: 'mandatory', label: t('learning.filterMandatory') },
+            { key: 'overdue', label: t('learning.filterOverdue') },
+            { key: 'completed', label: t('learning.filterCompleted') },
+          ] as Array<{ key: StatusFilter; label: string }>
+        ).map((tab) => {
+          const active = filter === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setFilter(tab.key)}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: active ? theme.primary : theme.bgSurface,
+                  borderColor: active ? theme.primary : theme.borderDefault,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  { color: active ? theme.onPrimary : theme.textSecondary },
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </FilterBar>
+
       {loading ? (
-        <View style={styles.loadingArea}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.loadingText}>{t('common.loading')}</Text>
-        </View>
-      ) : trainings.length === 0 ? (
-        <View style={styles.emptyArea}>
-          <Ionicons name="school-outline" size={48} color={colors.textMuted} />
-          <Text style={styles.emptyTitle}>{t('catalog.emptyTitle')}</Text>
-          <Text style={styles.emptySubtitle}>{t('catalog.emptySubtitle')}</Text>
+        <View style={styles.loadingBox}>
+          <ActivityIndicator size="small" color={theme.primary} />
         </View>
       ) : (
-        <View style={styles.grid}>
-          {trainings.map((training) => (
-            <View key={training.id} style={{ width: cardWidth }}>
-              <TrainingCard
-                training={training}
-                isDownloaded={downloadedIds.includes(training.id)}
-                onPress={() =>
-                  router.push({
-                    pathname: `/training/${training.id}`,
-                    params: { fromTrainings: 'true' },
-                  } as any)
-                }
-              />
-            </View>
-          ))}
-        </View>
+        <DataTable
+          columns={columns}
+          data={filtered}
+          keyExtractor={(row) => row.assignmentId}
+          emptyTitle={t('learning.emptyTitle')}
+          emptySubtitle={t('learning.emptySubtitle')}
+        />
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
+  page: { flex: 1 },
+  pageContent: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 32,
   },
-  contentContainer: {
-    padding: 16,
-    paddingBottom: 80,
-    maxWidth: 1200,
-    width: '100%',
-    alignSelf: 'center',
+  kpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 14,
   },
-  banner: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    padding: 20,
+  twoCol: {
+    flexDirection: 'row',
+    gap: 12,
     marginBottom: 16,
+  },
+  twoColStack: {
+    flexDirection: 'column',
+  },
+  emptySectionText: {
+    fontSize: 13,
+    paddingVertical: 8,
+  },
+  sectionList: {
+    gap: 10,
+  },
+  sectionListItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: 12,
   },
-  greetingTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: colors.text,
-  },
-  greetingSubtitle: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    marginTop: 4,
-  },
-  newTrainingBtn: {
-    backgroundColor: colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 3,
-    gap: 6,
-  },
-  newTrainingBtnText: {
-    color: colors.textInverse,
-    fontWeight: 'bold',
-    fontSize: 13,
-  },
-  filterSection: {
-    marginBottom: 20,
-  },
-  searchBar: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    height: 42,
-    marginBottom: 12,
+  linkTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
-    color: colors.text,
+    minWidth: 220,
+    maxWidth: 360,
   },
-  categoryPills: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 2,
-  },
-  pill: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+  filterChip: {
+    minHeight: 34,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  pillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  pillText: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    fontWeight: '600',
-  },
-  pillTextActive: {
-    color: colors.textInverse,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 16,
-  },
-  loadingArea: {
-    paddingVertical: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  emptyArea: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    padding: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: colors.text,
-    marginTop: 12,
-  },
-  emptySubtitle: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  offlineBanner: {
-    backgroundColor: '#D97706',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
     borderRadius: 6,
-    marginBottom: 16,
+    borderWidth: 1,
+    justifyContent: 'center',
   },
-  offlineBannerText: {
-    color: '#FFF',
+  filterChipText: {
     fontSize: 13,
+    fontWeight: '500',
+  },
+  rowTitle: {
+    fontSize: 13.5,
     fontWeight: '600',
+  },
+  rowSub: {
+    fontSize: 12,
+  },
+  cellText: {
+    fontSize: 13,
+  },
+  progressCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  progressTrack: {
     flex: 1,
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  progressText: {
+    fontSize: 12,
+    width: 34,
+    textAlign: 'right',
+  },
+  rowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  loadingBox: {
+    paddingVertical: 40,
+    alignItems: 'center',
   },
 });

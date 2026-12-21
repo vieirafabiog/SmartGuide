@@ -1,11 +1,10 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { colors } from '@/constants/colors';
-import { Header } from './Header';
-import { Footer } from './Footer';
+import { useTheme } from '../context/ThemeContext';
+import { CoreButton, SurfaceCard } from './ui/CoreUI';
 
 interface AccessDeniedViewProps {
   title?: string;
@@ -20,79 +19,59 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
   message,
   backHref,
   backLabel,
-  withChrome = true,
 }) => {
   const { t } = useTranslation();
+  const { theme } = useTheme();
   const router = useRouter();
 
   const handleBack = () => {
-    if (backHref) {
-      router.replace(backHref as never);
-    } else {
-      router.replace('/' as never);
-    }
+    router.replace((backHref || '/') as never);
   };
 
-  const body = (
-    <View style={styles.deniedContainer}>
-      <Ionicons name="lock-closed-outline" size={48} color={colors.danger} />
-      <Text style={styles.deniedTitle}>{title || t('admin.restrictedTitle')}</Text>
-      <Text style={styles.deniedText}>{message || t('errors.FORBIDDEN')}</Text>
-      <TouchableOpacity style={styles.backBtn} onPress={handleBack} activeOpacity={0.8}>
-        <Text style={styles.backBtnText}>{backLabel || t('admin.backHome')}</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  if (!withChrome) {
-    return body;
-  }
-
   return (
-    <View style={styles.wrapper}>
-      <Header />
-      {body}
-      <Footer />
+    <View style={[styles.container, { backgroundColor: theme.bgCanvas }]}>
+      <SurfaceCard style={styles.card}>
+        <Ionicons name="lock-closed-outline" size={40} color={theme.danger} />
+        <Text style={[styles.title, { color: theme.textPrimary }]}>
+          {title || t('admin.restrictedTitle')}
+        </Text>
+        <Text style={[styles.message, { color: theme.textSecondary }]}>
+          {message || t('errors.FORBIDDEN')}
+        </Text>
+        <CoreButton
+          label={backLabel || t('admin.backHome')}
+          variant="primary"
+          onPress={handleBack}
+          style={{ marginTop: 6 }}
+        />
+      </SurfaceCard>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  wrapper: {
+  container: {
     flex: 1,
-    backgroundColor: colors.background,
-  },
-  deniedContainer: {
-    flex: 1,
-    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-    gap: 12,
   },
-  deniedTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  deniedText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
+  card: {
+    alignItems: 'center',
+    gap: 10,
     maxWidth: 420,
-    lineHeight: 20,
+    width: '100%',
+    paddingVertical: 28,
+    paddingHorizontal: 24,
   },
-  backBtn: {
-    marginTop: 8,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 4,
-  },
-  backBtnText: {
-    color: colors.textInverse,
-    fontSize: 14,
+  title: {
+    fontSize: 17,
     fontWeight: '700',
+    textAlign: 'center',
+  },
+  message: {
+    fontSize: 13.5,
+    textAlign: 'center',
+    lineHeight: 20,
   },
 });

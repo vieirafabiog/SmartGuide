@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState , useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
@@ -19,7 +19,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Footer } from '../../components/Footer';
 import { LanguageSelector } from '../../components/LanguageSelector';
-import { colors } from '../../constants/colors';
+import { useTheme } from '../../context/ThemeContext';
+import type { AppTheme } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import {
   connectToServer,
@@ -41,6 +42,8 @@ function extractServerUrlFromDeepLinkOrQr(rawValue: string): string {
 }
 
 export default function ConnectServerScreen() {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { t } = useTranslation();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -232,7 +235,7 @@ export default function ConnectServerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colors.background,

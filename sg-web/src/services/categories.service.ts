@@ -25,6 +25,31 @@ export const categoriesService = {
     return (res.categories ?? []).map(mapCategory);
   },
 
+  async listPaginated(params?: { search?: string; page?: number; pageSize?: number }): Promise<{
+    categories: Category[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+  }> {
+    const q = new URLSearchParams();
+    if (params?.search?.trim()) q.set('search', params.search.trim());
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.pageSize) q.set('pageSize', String(params.pageSize));
+    const qs = q.toString();
+    const res = await apiClient.get<{
+      categories: ApiCategory[];
+      pagination?: { page: number; pageSize: number; total: number; totalPages: number };
+    }>(`/api/v1/categories${qs ? `?${qs}` : ''}`);
+    const mapped = (res.categories ?? []).map(mapCategory);
+    return {
+      categories: mapped,
+      pagination: res.pagination ?? {
+        page: 1,
+        pageSize: mapped.length || 20,
+        total: mapped.length,
+        totalPages: 1,
+      },
+    };
+  },
+
   async createCategory(input: {
     name: string;
     color?: string;

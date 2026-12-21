@@ -1,46 +1,43 @@
 // ==============================================================================
-// Paleta de Cores do Sistema (SmartGuide)
-// Inspirada no tema original do Power Apps: simples, limpo e corporativo
+// Paleta de Cores Padrão — SIXSYS Core (Tema Laranja Smart Guide)
+// Mantém compatibilidade com StyleSheets estáticos enquanto componentes migrados
+// utilizam `useTheme()` para troca dinâmica entre Light e Dark Mode.
 // ==============================================================================
 
+import { lightTheme } from './theme';
+
 export const colors = {
-  // Cor primária oficial (Laranja do Power App SmartGuide)
-  primary: '#F39C12',
-  primaryHover: '#D68910',
-  primaryLight: '#FEF9E7',
+  primary: lightTheme.primary,
+  primaryBright: lightTheme.primaryBright,
+  primaryHover: lightTheme.primaryHover,
+  primaryLight: lightTheme.primaryLight,
+  primaryContainer: lightTheme.primaryContainer,
+  onPrimaryContainer: lightTheme.onPrimaryContainer,
+  accentBorder: lightTheme.accentBorder,
 
-  // Cores de status
-  success: '#2ECC71',
-  successLight: '#EAFAF1',
-  warning: '#F1C40F',
-  danger: '#E74C3C',
-  dangerLight: '#FDEDEC',
-  info: '#3498DB',
+  success: lightTheme.success,
+  successLight: lightTheme.successLight,
+  warning: lightTheme.warning,
+  warningLight: lightTheme.warningLight,
+  danger: lightTheme.danger,
+  dangerLight: lightTheme.dangerLight,
+  info: lightTheme.info,
+  infoLight: lightTheme.infoLight,
 
-  // Tons neutros de cinza (para cards, bordas e fundos)
-  background: '#F5F5F5',       // Fundo da tela (cinza suave)
-  surface: '#FFFFFF',          // Fundo de cards, cabeçalhos e painéis
-  surfaceSubtle: '#FAFAFA',
+  background: lightTheme.background,
+  surface: lightTheme.surface,
+  surfaceLow: lightTheme.surfaceLow,
+  surfaceHigh: lightTheme.surfaceHigh,
+  surfaceSubtle: lightTheme.surfaceSubtle,
 
-  // Bordas retangulares (estilo corporativo "quadradão")
-  border: '#D0D0D0',
-  borderLight: '#E5E5E5',
-  borderFocus: '#F39C12',
+  border: lightTheme.border,
+  borderLight: lightTheme.borderLight,
+  borderFocus: lightTheme.borderFocus,
 
-  // Tipografia / Textos
-  text: '#2C3E50',             // Texto principal (escuro legível)
-  textSecondary: '#7F8C8D',    // Textos secundários e legendas
-  textMuted: '#95A5A6',        // Textos desabilitados ou placeholders
-  textInverse: '#FFFFFF',      // Texto sobre fundo escuro/laranja
+  text: lightTheme.text,
+  textSecondary: lightTheme.textSecondary,
+  textMuted: lightTheme.textMuted,
+  textInverse: lightTheme.textInverse,
 
-  // Categorias padrão (cores dos crachás/badges)
-  badgeColors: [
-    '#F39C12',
-    '#3498DB',
-    '#2ECC71',
-    '#9B59B6',
-    '#E74C3C',
-    '#1ABC9C',
-    '#34495E',
-  ],
+  badgeColors: lightTheme.badgeColors,
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState , useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +12,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
+import { showAlert, showConfirm } from '../utils/dialog';
 import { formatLocalizedDate, translateApiError } from '../i18n/errorMapper';
 import { commentsService } from '../services/comments.service';
 import type { StepComment } from '../types/database';
@@ -32,6 +34,8 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
   currentUserId,
   canModerate,
 }) => {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { t } = useTranslation();
 
   const [comments, setComments] = useState<StepComment[]>([]);
@@ -83,7 +87,7 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
       setNewIsPrivate(false);
       await loadComments();
     } catch (err) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setSubmitting(false);
     }
@@ -104,33 +108,21 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
       setReplyIsPrivate(false);
       await loadComments();
     } catch (err) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDeleteComment = (commentId: string) => {
-    const doDelete = async () => {
+    showConfirm(t('common.delete'), t('training.comments.deleteConfirm'), async () => {
       try {
         await commentsService.deleteComment(commentId);
         await loadComments();
       } catch (err) {
-        alert(translateApiError(err, 'errors.unknownError'));
+        showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
       }
-    };
-
-    const confirmText = t('training.comments.deleteConfirm');
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.confirm) {
-      if (window.confirm(confirmText)) {
-        void doDelete();
-      }
-    } else {
-      Alert.alert(t('common.delete'), confirmText, [
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: t('common.delete'), style: 'destructive', onPress: () => void doDelete() },
-      ]);
-    }
+    });
   };
 
   const totalCount = comments.reduce((acc, c) => acc + 1 + (c.replies?.length || 0), 0);
@@ -334,7 +326,7 @@ export const StepCommentsSection: React.FC<StepCommentsSectionProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   sectionCard: {
     marginTop: 22,
     paddingTop: 18,
@@ -361,7 +353,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.borderLight,
     borderRadius: 6,
@@ -372,7 +364,7 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   composerBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.borderLight,
     borderRadius: 8,
@@ -467,7 +459,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFEDD5',
+    backgroundColor: colors.warnBg,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 10,
@@ -475,7 +467,7 @@ const styles = StyleSheet.create({
   privateBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#9A3412',
+    color: colors.warnText,
   },
   replyLinkBtn: {
     paddingHorizontal: 6,
@@ -499,14 +491,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   replyCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderRadius: 6,
     padding: 10,
     gap: 6,
   },
   replyComposer: {
     marginTop: 8,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderRadius: 6,
     padding: 10,
     gap: 8,

@@ -769,11 +769,11 @@ function buildCoverHtml(content: PdfContent): string {
             <span class="meta-cell-value">${escapeHtml(creatorName || i18n.t('roles.admin'))}</span>
           </div>
           <div class="meta-cell">
-            <span class="meta-cell-label">${escapeHtml(i18n.t('pdf.generatedAt', { date: formatDateTime(training.created_at) }))}</span>
+            <span class="meta-cell-label">${escapeHtml(i18n.t('common.createdAt', 'Criado em'))}</span>
             <span class="meta-cell-value">${formatDateTime(training.created_at)}</span>
           </div>
           <div class="meta-cell">
-            <span class="meta-cell-label">${escapeHtml(i18n.t('training.edit.detailsTab'))}</span>
+            <span class="meta-cell-label">${escapeHtml(i18n.t('common.updatedAt', 'Última atualização'))}</span>
             <span class="meta-cell-value">${formatDateTime(training.updated_at)}</span>
           </div>
           <div class="meta-cell">

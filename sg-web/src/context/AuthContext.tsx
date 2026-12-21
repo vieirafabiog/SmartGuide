@@ -2,7 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { syncLocaleFromProfile } from '@/i18n';
-import { checkMobileLicenseAccess } from '@/licensing/licenseGate';
 import { setUnauthorizedHandler } from '@/services/apiClient';
 import { authService } from '@/services/auth.service';
 import { offlineService } from '@/services/offline.service';
@@ -43,9 +42,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const signOut = useCallback(async () => {
-    await authService.signOut();
-    await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
-    await offlineService.clearAllOfflineTrainings();
+    try {
+      await authService.signOut();
+    } catch {
+      // Ignore network sign-out errors and still clear local session
+    }
+    try {
+      await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
+      await offlineService.clearAllOfflineTrainings();
+    } catch {
+      // Ignore storage cleanup errors
+    }
     setUser(null);
   }, []);
 
@@ -60,33 +67,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const liveInfo = await discoverInstanceInfo(baseUrl, 5_000);
-      if (Platform.OS !== 'web') {
-        const licenseCheck = await checkMobileLicenseAccess(liveInfo);
-        if (!licenseCheck.allowed) {
-          await signOut();
-          setInstanceInfo(null);
-          return null;
-        }
-      }
       setInstanceInfo(liveInfo);
       return liveInfo;
     } catch {
       const cached = await getSavedInstanceInfo();
       if (cached) {
-        if (Platform.OS !== 'web') {
-          const licenseCheck = await checkMobileLicenseAccess(cached);
-          if (!licenseCheck.allowed) {
-            await signOut();
-            setInstanceInfo(null);
-            return null;
-          }
-        }
         setInstanceInfo(cached);
         return cached;
       }
       return null;
     }
-  }, [signOut]);
+  }, []);
 
   const loadInitialState = useCallback(async () => {
     try {
@@ -122,25 +113,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       await refreshInstanceInfo();
 
-      const timeoutPromise = new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), 2_500),
+      const TIMEOUT_SENTINEL = Symbol('timeout');
+      const timeoutPromise = new Promise<typeof TIMEOUT_SENTINEL>((resolve) =>
+        setTimeout(() => resolve(TIMEOUT_SENTINEL), 2_500),
       );
-      const profile = await Promise.race([
+      const result = await Promise.race([
         authService.getCurrentProfile(),
         timeoutPromise,
       ]);
 
-      if (profile) {
-        setUser(profile);
-        await AsyncStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(profile));
-        await syncLocaleFromProfile(profile.preferred_locale);
-      } else if (profile === null) {
-        // Explicit unauthenticated response (not timeout) clears stale cache
-        const liveCheck = await authService.getCurrentProfile().catch(() => undefined);
-        if (liveCheck === null) {
-          await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
-          setUser(null);
-        }
+      if (result === TIMEOUT_SENTINEL) {
+        // Keep cached profile if present; do not fire a duplicate blocking request
+      } else if (result) {
+        setUser(result);
+        await AsyncStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(result));
+        await syncLocaleFromProfile(result.preferred_locale);
+      } else {
+        // Explicit unauthenticated response clears stale cache
+        await AsyncStorage.removeItem(CACHED_PROFILE_KEY);
+        setUser(null);
       }
     } catch {
       // Offline or unreachable server: keep cached profile if present

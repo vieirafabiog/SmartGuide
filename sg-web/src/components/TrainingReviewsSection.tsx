@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -10,7 +10,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
+import { showAlert } from '../utils/dialog';
 import { formatLocalizedDate, translateApiError } from '../i18n/errorMapper';
 import { reviewsService } from '../services/reviews.service';
 import type { TrainingReview, TrainingReviewsSummary } from '../types/database';
@@ -30,6 +32,7 @@ function StarRow({
   size?: number;
   onSelect?: (value: number) => void;
 }) {
+  const { theme: colors } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
       {[1, 2, 3, 4, 5].map((star) => {
@@ -64,6 +67,8 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
   onSummaryUpdated,
 }) => {
   const { t } = useTranslation();
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [summary, setSummary] = useState<TrainingReviewsSummary>({
     rating_average: 0,
@@ -129,9 +134,9 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
       setMyReview(res.review);
       setReviews(res.reviews);
       onSummaryUpdated?.(res.summary);
-      alert(t('training.reviews.savedSuccess'));
+      showAlert(t('common.success'), t('training.reviews.savedSuccess'));
     } catch (err) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setSaving(false);
     }
@@ -150,7 +155,7 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
       setIsPublicInput(true);
       onSummaryUpdated?.(res.summary);
     } catch (err) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setSaving(false);
     }
@@ -272,7 +277,7 @@ export const TrainingReviewsSection: React.FC<TrainingReviewsSectionProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   container: {
     marginTop: 22,
     paddingTop: 18,
@@ -296,9 +301,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: colors.warnBg,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: colors.warnBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 16,
@@ -306,15 +311,15 @@ const styles = StyleSheet.create({
   summaryScore: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#B45309',
+    color: colors.warnText,
   },
   summaryCount: {
     fontSize: 12,
-    color: '#92400E',
+    color: colors.warnText,
     fontWeight: '600',
   },
   formCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.borderLight,
     borderRadius: 8,
@@ -374,8 +379,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 5,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerBg,
   },
   deleteBtnText: {
     fontSize: 13,
@@ -433,7 +438,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFEDD5',
+    backgroundColor: colors.warnBg,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 10,
@@ -441,7 +446,7 @@ const styles = StyleSheet.create({
   privateBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#9A3412',
+    color: colors.warnText,
   },
   reviewComment: {
     fontSize: 14,

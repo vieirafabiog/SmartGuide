@@ -24,6 +24,7 @@ interface ApiSafeUser {
   email: string;
   role: UserRole;
   isActive: boolean;
+  allowOauth?: boolean;
   preferredLocale: SupportedLocale;
   image: string | null;
   createdAt: string;
@@ -37,6 +38,7 @@ function mapUser(raw: ApiSafeUser): Profile {
     email: raw.email,
     role: raw.role,
     is_active: raw.isActive,
+    allow_oauth: raw.allowOauth ?? true,
     preferred_locale: raw.preferredLocale,
     avatar_url: raw.image,
     created_at: raw.createdAt,
@@ -59,6 +61,9 @@ export const adminService = {
     logoUrl?: string | null;
     defaultLocale?: SupportedLocale;
     allowPublicSignup?: boolean;
+    certificateSignerName?: string | null;
+    certificateSignerRole?: string | null;
+    certificateFooterText?: string | null;
   }): Promise<void> {
     await apiClient.patch('/api/v1/instance/settings', input);
   },
@@ -97,6 +102,7 @@ export const adminService = {
     email: string;
     password: string;
     role?: UserRole;
+    allowOauth?: boolean;
     preferredLocale?: SupportedLocale;
   }): Promise<Profile> {
     const res = await apiClient.post<{ user: ApiSafeUser }>('/api/v1/users', input);
@@ -109,6 +115,7 @@ export const adminService = {
       name: string;
       role: UserRole;
       isActive: boolean;
+      allowOauth: boolean;
       preferredLocale: SupportedLocale;
     }>,
   ): Promise<Profile> {
@@ -121,6 +128,17 @@ export const adminService = {
 
   async deleteUser(userId: string): Promise<void> {
     await apiClient.delete(`/api/v1/users/${userId}`);
+  },
+
+  async importUsersCsv(
+    csv: string,
+    defaultPassword?: string,
+  ): Promise<{
+    created: number;
+    skipped: number;
+    errors: Array<{ line: number; email?: string; reason: string }>;
+  }> {
+    return apiClient.post('/api/v1/users/import-csv', { csv, defaultPassword });
   },
 
   async listApiKeys(): Promise<ApiKeySummary[]> {

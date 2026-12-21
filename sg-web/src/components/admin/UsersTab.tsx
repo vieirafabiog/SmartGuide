@@ -1,688 +1,506 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  Modal,
-  Switch,
-  Alert,
-  Platform,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { colors } from '@/constants/colors';
-import { translateApiError } from '@/i18n/errorMapper';
-import { adminService } from '@/services/admin.service';
-import type { Profile, SupportedLocale, UserRole } from '@/types/database';
+import { useTheme } from '../../context/ThemeContext';
+import { adminService } from '../../services/admin.service';
+import { translateApiError } from '../../i18n/errorMapper';
+import type { Profile, SupportedLocale, UserRole } from '../../types/database';
+import { showAlert, showConfirm } from '../../utils/dialog';
+import {
+  CoreButton,
+  CoreField,
+  CoreInput,
+  DataTable,
+  FilterBar,
+  PageHeader,
+  SectionCard,
+  StatusPill,
+  type DataTableColumn,
+  type StatusTone,
+} from '../ui/CoreUI';
 
 interface UsersTabProps {
   currentUserId?: string;
 }
 
-const ROLE_COLORS: Record<UserRole, string> = {
-  admin: colors.primary,
-  creator: colors.info,
-  user: colors.success,
+const ROLES: UserRole[] = ['admin', 'manager', 'creator', 'user'];
+const LOCALES: SupportedLocale[] = ['pt-BR', 'en', 'es'];
+
+const ROLE_TONE: Record<UserRole, StatusTone> = {
+  admin: 'primary',
+  manager: 'warn',
+  creator: 'neutral',
+  user: 'neutral',
 };
 
-const LOCALE_OPTIONS: SupportedLocale[] = ['pt-BR', 'en', 'es'];
+type UsersViewMode = 'list' | 'form' | 'csv';
 
 export function UsersTab({ currentUserId }: UsersTabProps) {
   const { t } = useTranslation();
+  const { theme } = useTheme();
+
+  const [viewMode, setViewMode] = useState<UsersViewMode>('list');
   const [users, setUsers] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchText, setSearchText] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
 
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState<UserRole>('user');
-  const [newLocale, setNewLocale] = useState<SupportedLocale>('pt-BR');
-  const [creating, setCreating] = useState(false);
+  // Dedicated form state
+  const [editing, setEditing] = useState<Profile | null>(null);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<UserRole>('user');
+  const [allowOauth, setAllowOauth] = useState(true);
+  const [preferredLocale, setPreferredLocale] = useState<SupportedLocale>('pt-BR');
+  const [saving, setSaving] = useState(false);
 
-  const [editingUser, setEditingUser] = useState<Profile | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editRole, setEditRole] = useState<UserRole>('user');
-  const [editLocale, setEditLocale] = useState<SupportedLocale>('pt-BR');
-  const [editActive, setEditActive] = useState(true);
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchText.trim());
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [searchText]);
+  // Dedicated CSV import state
+  const [csvText, setCsvText] = useState('name,email,role,groups\n');
+  const [csvDefaultPassword, setCsvDefaultPassword] = useState('Mudar@123');
+  const [importingCsv, setImportingCsv] = useState(false);
 
   const loadUsers = useCallback(async () => {
+    setLoading(true);
     try {
-      setLoading(true);
       const res = await adminService.listUsers({
         page: 1,
-        pageSize: 50,
-        search: debouncedSearch || undefined,
+        pageSize: 100,
+        search: search.trim() || undefined,
         role: roleFilter === 'all' ? undefined : roleFilter,
       });
       setUsers(res.users);
-    } catch (err: unknown) {
-      alert(translateApiError(err));
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, roleFilter]);
+  }, [search, roleFilter, t]);
 
   useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadUsers();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    const timer = setTimeout(() => void loadUsers(), 200);
+    return () => clearTimeout(timer);
   }, [loadUsers]);
 
-  const handleCreateUser = async () => {
-    if (!newName.trim() || !newEmail.trim() || newPassword.length < 8) {
-      alert(t('admin.users.requiredFields'));
+  const openCreate = () => {
+    setEditing(null);
+    setName('');
+    setEmail('');
+    setPassword('');
+    setRole('user');
+    setAllowOauth(true);
+    setPreferredLocale('pt-BR');
+    setViewMode('form');
+  };
+
+  const openEdit = (u: Profile) => {
+    setEditing(u);
+    setName(u.name);
+    setEmail(u.email);
+    setPassword('');
+    setRole(u.role);
+    setAllowOauth(u.allow_oauth ?? true);
+    setPreferredLocale(u.preferred_locale ?? 'pt-BR');
+    setViewMode('form');
+  };
+
+  const handleSave = async () => {
+    if (!name.trim()) {
+      showAlert(t('common.error'), t('auth.nameRequired'));
       return;
     }
-
+    setSaving(true);
     try {
-      setCreating(true);
-      await adminService.createUser({
-        name: newName.trim(),
-        email: newEmail.trim().toLowerCase(),
-        password: newPassword,
-        role: newRole,
-        preferredLocale: newLocale,
-      });
-      setShowCreateModal(false);
-      setNewName('');
-      setNewEmail('');
-      setNewPassword('');
-      setNewRole('user');
-      setNewLocale('pt-BR');
+      if (editing) {
+        await adminService.updateUser(editing.id, {
+          name: name.trim(),
+          role,
+          allowOauth,
+          preferredLocale,
+        });
+      } else {
+        if (!email.trim() || password.length < 8) {
+          showAlert(t('common.error'), t('auth.passwordMinLength'));
+          setSaving(false);
+          return;
+        }
+        await adminService.createUser({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+          role,
+          allowOauth,
+          preferredLocale,
+        });
+      }
+      setViewMode('list');
+      showAlert(t('common.success'), t('common.save'));
       await loadUsers();
-      alert(t('admin.users.createdSuccess'));
-    } catch (err: unknown) {
-      alert(translateApiError(err));
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
     } finally {
-      setCreating(false);
+      setSaving(false);
     }
   };
 
-  const openEditModal = (target: Profile) => {
-    setEditingUser(target);
-    setEditName(target.name);
-    setEditRole(target.role);
-    setEditLocale(target.preferred_locale ?? 'pt-BR');
-    setEditActive(target.is_active);
-  };
-
-  const handleSaveEdit = async () => {
-    if (!editingUser || !editName.trim()) {
-      alert(t('common.requiredField'));
-      return;
-    }
-
+  const handleToggleActive = async (u: Profile) => {
+    if (u.id === currentUserId) return;
     try {
-      setSavingEdit(true);
-      const updated = await adminService.updateUser(editingUser.id, {
-        name: editName.trim(),
-        role: editRole,
-        preferredLocale: editLocale,
-        isActive: editActive,
-      });
-      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-      setEditingUser(null);
-    } catch (err: unknown) {
-      alert(translateApiError(err));
-    } finally {
-      setSavingEdit(false);
+      await adminService.updateUser(u.id, { isActive: !u.is_active });
+      await loadUsers();
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
     }
   };
 
-  const handleDeleteUser = (target: Profile) => {
-    if (target.id === currentUserId) {
-      alert(t('admin.users.deleteSelfError'));
-      return;
-    }
-
-    const doDelete = async () => {
+  const handleDelete = (u: Profile) => {
+    if (u.id === currentUserId) return;
+    showConfirm(t('common.delete'), `${u.name} (${u.email})?`, async () => {
       try {
-        await adminService.deleteUser(target.id);
-        setUsers((prev) => prev.filter((u) => u.id !== target.id));
-      } catch (err: unknown) {
-        alert(translateApiError(err));
+        await adminService.deleteUser(u.id);
+        await loadUsers();
+      } catch (err) {
+        showAlert(t('common.error'), translateApiError(err));
       }
-    };
+    });
+  };
 
-    const confirmMsg = t('admin.users.deleteConfirm', { name: target.name, email: target.email });
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.confirm) {
-      if (window.confirm(confirmMsg)) {
-        doDelete();
-      }
-    } else {
-      Alert.alert(t('common.delete'), confirmMsg, [
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: t('common.delete'), style: 'destructive', onPress: doDelete },
-      ]);
+  const handleImportCsv = async () => {
+    if (!csvText.trim()) return;
+    setImportingCsv(true);
+    try {
+      const res = await adminService.importUsersCsv(csvText, csvDefaultPassword || undefined);
+      setViewMode('list');
+      showAlert(
+        t('common.success'),
+        t('admin.users.importSummary', {
+          created: res.created,
+          skipped: res.skipped,
+          errors: res.errors.length,
+        }),
+      );
+      await loadUsers();
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err));
+    } finally {
+      setImportingCsv(false);
     }
   };
+
+  // Dedicated User Create / Edit FormPage
+  if (viewMode === 'form') {
+    return (
+      <View>
+        <View style={styles.backRow}>
+          <CoreButton
+            label={t('common.back')}
+            icon="arrow-back"
+            size="sm"
+            variant="ghost"
+            onPress={() => setViewMode('list')}
+          />
+        </View>
+        <PageHeader
+          title={editing ? t('admin.users.editUser') : t('admin.users.newUser')}
+          actions={
+            <>
+              <CoreButton
+                label={t('common.cancel')}
+                variant="default"
+                onPress={() => setViewMode('list')}
+              />
+              <CoreButton
+                label={saving ? t('common.saving') : t('common.save')}
+                icon="save-outline"
+                variant="primary"
+                disabled={saving}
+                onPress={() => void handleSave()}
+              />
+            </>
+          }
+        />
+
+        <SectionCard title={t('nav.users')} icon="person-outline" style={{ maxWidth: 720 }}>
+          <CoreField label={t('auth.name')}>
+            <CoreInput value={name} onChangeText={setName} placeholder={t('auth.namePlaceholder')} />
+          </CoreField>
+
+          {!editing ? (
+            <>
+              <CoreField label={t('auth.email')}>
+                <CoreInput
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder={t('auth.emailPlaceholder')}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                />
+              </CoreField>
+              <CoreField label={t('auth.password')}>
+                <CoreInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder={t('auth.passwordPlaceholder')}
+                  secureTextEntry
+                />
+              </CoreField>
+            </>
+          ) : null}
+
+          <CoreField label={t('admin.users.roleLabel')}>
+            <View style={styles.chipRow}>
+              {ROLES.map((r) => (
+                <CoreButton
+                  key={r}
+                  label={t(`roles.${r}`)}
+                  size="sm"
+                  variant={role === r ? 'primary' : 'default'}
+                  onPress={() => setRole(r)}
+                />
+              ))}
+            </View>
+          </CoreField>
+
+          <CoreField label={t('admin.instance.defaultLocale')}>
+            <View style={styles.chipRow}>
+              {LOCALES.map((loc) => (
+                <CoreButton
+                  key={loc}
+                  label={t(`locales.${loc}`)}
+                  size="sm"
+                  variant={preferredLocale === loc ? 'primary' : 'default'}
+                  onPress={() => setPreferredLocale(loc)}
+                />
+              ))}
+            </View>
+          </CoreField>
+
+          <View style={styles.switchRow}>
+            <Switch value={allowOauth} onValueChange={setAllowOauth} />
+            <Text style={[styles.switchLabel, { color: theme.textPrimary }]}>
+              {t('admin.users.allowOauthLabel')}
+            </Text>
+          </View>
+        </SectionCard>
+      </View>
+    );
+  }
+
+  // Dedicated CSV Import FormPage
+  if (viewMode === 'csv') {
+    return (
+      <View>
+        <View style={styles.backRow}>
+          <CoreButton
+            label={t('common.back')}
+            icon="arrow-back"
+            size="sm"
+            variant="ghost"
+            onPress={() => setViewMode('list')}
+          />
+        </View>
+        <PageHeader
+          title={t('admin.users.importCsvTitle')}
+          actions={
+            <>
+              <CoreButton
+                label={t('common.cancel')}
+                variant="default"
+                onPress={() => setViewMode('list')}
+              />
+              <CoreButton
+                label={importingCsv ? t('common.saving') : t('admin.users.importCsvAction')}
+                icon="cloud-upload-outline"
+                variant="primary"
+                disabled={importingCsv}
+                onPress={() => void handleImportCsv()}
+              />
+            </>
+          }
+        />
+        <SectionCard title={t('admin.users.importCsv')} icon="document-text-outline" style={{ maxWidth: 780 }}>
+          <CoreField label={t('admin.users.defaultPasswordLabel')}>
+            <CoreInput
+              value={csvDefaultPassword}
+              onChangeText={setCsvDefaultPassword}
+              placeholder="Mudar@123"
+            />
+          </CoreField>
+          <CoreField label={t('admin.users.csvContentLabel')}>
+            <CoreInput
+              value={csvText}
+              onChangeText={setCsvText}
+              multiline
+              style={{ minHeight: 200 }}
+              placeholder={'name,email,role,groups\nMaria Silva,maria@empresa.com,user,Operações'}
+            />
+          </CoreField>
+        </SectionCard>
+      </View>
+    );
+  }
+
+  const columns: DataTableColumn<Profile>[] = [
+    {
+      key: 'user',
+      header: t('auth.name'),
+      flex: 2,
+      render: (row) => (
+        <View>
+          <Text style={[styles.nameText, { color: theme.textPrimary }]} numberOfLines={1}>
+            {row.name}
+          </Text>
+          <Text style={[styles.subText, { color: theme.textMuted }]} numberOfLines={1}>
+            {row.email}
+          </Text>
+        </View>
+      ),
+    },
+    {
+      key: 'role',
+      header: t('admin.users.roleLabel'),
+      width: 120,
+      render: (row) => (
+        <StatusPill label={t(`roles.${row.role}`)} tone={ROLE_TONE[row.role] ?? 'neutral'} />
+      ),
+    },
+    {
+      key: 'oauth',
+      header: t('admin.users.oauthCol'),
+      width: 105,
+      render: (row) => (
+        <StatusPill
+          label={(row.allow_oauth ?? true) ? t('admin.users.oauthAllowed') : t('admin.users.oauthBlocked')}
+          tone={(row.allow_oauth ?? true) ? 'ok' : 'neutral'}
+        />
+      ),
+    },
+    {
+      key: 'status',
+      header: t('learning.colStatus'),
+      width: 100,
+      render: (row) => (
+        <StatusPill
+          label={row.is_active ? t('common.active') : t('common.inactive')}
+          tone={row.is_active ? 'ok' : 'danger'}
+        />
+      ),
+    },
+    {
+      key: 'actions',
+      header: t('learning.colActions'),
+      width: 240,
+      align: 'right',
+      render: (row) => {
+        const isSelf = row.id === currentUserId;
+        return (
+          <View style={styles.actions}>
+            <CoreButton label={t('common.edit')} size="sm" variant="ghost" onPress={() => openEdit(row)} />
+            {!isSelf ? (
+              <>
+                <CoreButton
+                  label={row.is_active ? t('admin.users.deactivate') : t('admin.users.activate')}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => void handleToggleActive(row)}
+                />
+                <CoreButton
+                  label={t('common.delete')}
+                  size="sm"
+                  variant="danger"
+                  onPress={() => handleDelete(row)}
+                />
+              </>
+            ) : null}
+          </View>
+        );
+      },
+    },
+  ];
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{t('admin.users.title')}</Text>
-          <Text style={styles.subtitle}>{t('admin.users.subtitle')}</Text>
-        </View>
-        <TouchableOpacity style={styles.primaryBtn} onPress={() => setShowCreateModal(true)}>
-          <Ionicons name="person-add-outline" size={16} color={colors.textInverse} />
-          <Text style={styles.primaryBtnText}>{t('admin.users.newUser')}</Text>
-        </TouchableOpacity>
-      </View>
+    <View>
+      <PageHeader
+        title={t('nav.users')}
+        actions={
+          <>
+            <CoreButton
+              label={t('admin.users.importCsv')}
+              icon="cloud-upload-outline"
+              variant="default"
+              onPress={() => setViewMode('csv')}
+            />
+            <CoreButton
+              label={t('admin.users.newUser')}
+              icon="add"
+              variant="primary"
+              onPress={openCreate}
+            />
+          </>
+        }
+      />
 
-      <View style={styles.searchBox}>
-        <Ionicons name="search" size={18} color={colors.textSecondary} />
-        <TextInput
-          style={styles.searchInput}
+      <FilterBar>
+        <CoreInput
+          value={search}
+          onChangeText={setSearch}
           placeholder={t('admin.users.searchPlaceholder')}
-          placeholderTextColor={colors.textMuted}
-          value={searchText}
-          onChangeText={setSearchText}
-          autoCapitalize="none"
+          style={styles.searchInput}
         />
-        {searchText.length > 0 && (
-          <TouchableOpacity onPress={() => setSearchText('')}>
-            <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <View style={styles.filterRow}>
-        {(['all', 'admin', 'creator', 'user'] as const).map((filter) => {
-          const active = roleFilter === filter;
-          const label = filter === 'all' ? t('admin.users.filterAll') : t(`roles.${filter}`);
+        {(['all', ...ROLES] as Array<UserRole | 'all'>).map((r) => {
+          const active = roleFilter === r;
           return (
-            <TouchableOpacity
-              key={filter}
-              style={[styles.filterChip, active && styles.filterChipActive]}
-              onPress={() => setRoleFilter(filter)}
+            <Pressable
+              key={r}
+              onPress={() => setRoleFilter(r)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: active ? theme.primary : theme.bgSurface,
+                  borderColor: active ? theme.primary : theme.borderDefault,
+                },
+              ]}
             >
-              <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                {label}
+              <Text
+                style={[
+                  styles.chipText,
+                  { color: active ? theme.onPrimary : theme.textSecondary },
+                ]}
+              >
+                {r === 'all' ? t('common.all') : t(`roles.${r}`)}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           );
         })}
-      </View>
+      </FilterBar>
 
       {loading ? (
-        <ActivityIndicator size="large" color={colors.primary} style={{ marginVertical: 24 }} />
-      ) : users.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyText}>{t('admin.users.empty')}</Text>
+        <View style={styles.loading}>
+          <ActivityIndicator size="small" color={theme.primary} />
         </View>
       ) : (
-        <View style={styles.list}>
-          {users.map((item) => {
-            const roleColor = ROLE_COLORS[item.role] || colors.textSecondary;
-            return (
-              <View key={item.id} style={styles.userCard}>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.userNameRow}>
-                    <Text style={styles.userName}>{item.name}</Text>
-                    {!item.is_active && (
-                      <View style={styles.inactiveBadge}>
-                        <Text style={styles.inactiveBadgeText}>{t('admin.users.inactiveBadge')}</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.userEmail}>{item.email}</Text>
-                </View>
-
-                <View style={[styles.roleBadge, { backgroundColor: `${roleColor}20` }]}>
-                  <Text style={[styles.roleBadgeText, { color: roleColor }]}>
-                    {t(`roles.${item.role}`)}
-                  </Text>
-                </View>
-
-                <View style={styles.cardActions}>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => openEditModal(item)}>
-                    <Ionicons name="create-outline" size={18} color={colors.primaryHover} />
-                  </TouchableOpacity>
-                  {item.id !== currentUserId && (
-                    <TouchableOpacity style={styles.iconBtn} onPress={() => handleDeleteUser(item)}>
-                      <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            );
-          })}
-        </View>
+        <DataTable columns={columns} data={users} keyExtractor={(u) => u.id} />
       )}
-
-      {/* Modal: Criar Usuário */}
-      <Modal visible={showCreateModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('admin.users.createModalTitle')}</Text>
-
-            <Text style={styles.fieldLabel}>{t('admin.users.fullName')}</Text>
-            <TextInput
-              style={styles.input}
-              value={newName}
-              onChangeText={setNewName}
-              placeholder={t('auth.namePlaceholder')}
-              placeholderTextColor={colors.textMuted}
-            />
-
-            <Text style={styles.fieldLabel}>{t('admin.users.email')}</Text>
-            <TextInput
-              style={styles.input}
-              value={newEmail}
-              onChangeText={setNewEmail}
-              placeholder={t('auth.emailPlaceholder')}
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
-
-            <Text style={styles.fieldLabel}>{t('admin.users.initialPassword')}</Text>
-            <TextInput
-              style={styles.input}
-              value={newPassword}
-              onChangeText={setNewPassword}
-              placeholder="••••••••"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry
-            />
-
-            <Text style={styles.fieldLabel}>{t('admin.users.roleLabel')}</Text>
-            <View style={styles.optionRow}>
-              {(['user', 'creator', 'admin'] as UserRole[]).map((role) => (
-                <TouchableOpacity
-                  key={role}
-                  style={[styles.optionBtn, newRole === role && styles.optionBtnActive]}
-                  onPress={() => setNewRole(role)}
-                >
-                  <Text
-                    style={[styles.optionBtnText, newRole === role && styles.optionBtnTextActive]}
-                  >
-                    {t(`roles.${role}`)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.fieldLabel}>{t('admin.users.localeLabel')}</Text>
-            <View style={styles.optionRow}>
-              {LOCALE_OPTIONS.map((loc) => (
-                <TouchableOpacity
-                  key={loc}
-                  style={[styles.optionBtn, newLocale === loc && styles.optionBtnActive]}
-                  onPress={() => setNewLocale(loc)}
-                >
-                  <Text
-                    style={[styles.optionBtnText, newLocale === loc && styles.optionBtnTextActive]}
-                  >
-                    {loc}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.modalFooter}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setShowCreateModal(false)}
-                disabled={creating}
-              >
-                <Text style={styles.cancelBtnText}>{t('common.cancel')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.primaryBtn}
-                onPress={handleCreateUser}
-                disabled={creating}
-              >
-                {creating ? (
-                  <ActivityIndicator color={colors.textInverse} size="small" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>{t('admin.users.createButton')}</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal: Editar Usuário */}
-      <Modal visible={!!editingUser} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('admin.users.editModalTitle')}</Text>
-
-            <Text style={styles.fieldLabel}>{t('admin.users.fullName')}</Text>
-            <TextInput
-              style={styles.input}
-              value={editName}
-              onChangeText={setEditName}
-              placeholderTextColor={colors.textMuted}
-            />
-
-            <Text style={styles.fieldLabel}>{t('admin.users.roleLabel')}</Text>
-            <View style={styles.optionRow}>
-              {(['user', 'creator', 'admin'] as UserRole[]).map((role) => (
-                <TouchableOpacity
-                  key={role}
-                  style={[styles.optionBtn, editRole === role && styles.optionBtnActive]}
-                  onPress={() => setEditRole(role)}
-                >
-                  <Text
-                    style={[styles.optionBtnText, editRole === role && styles.optionBtnTextActive]}
-                  >
-                    {t(`roles.${role}`)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.fieldLabel}>{t('admin.users.localeLabel')}</Text>
-            <View style={styles.optionRow}>
-              {LOCALE_OPTIONS.map((loc) => (
-                <TouchableOpacity
-                  key={loc}
-                  style={[styles.optionBtn, editLocale === loc && styles.optionBtnActive]}
-                  onPress={() => setEditLocale(loc)}
-                >
-                  <Text
-                    style={[styles.optionBtnText, editLocale === loc && styles.optionBtnTextActive]}
-                  >
-                    {loc}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.switchRow}>
-              <Text style={styles.fieldLabel}>{t('admin.users.activeSwitch')}</Text>
-              <Switch
-                value={editActive}
-                onValueChange={setEditActive}
-                trackColor={{ false: colors.border, true: colors.primary }}
-              />
-            </View>
-
-            <View style={styles.modalFooter}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setEditingUser(null)}
-                disabled={savingEdit}
-              >
-                <Text style={styles.cancelBtnText}>{t('common.cancel')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.primaryBtn}
-                onPress={handleSaveEdit}
-                disabled={savingEdit}
-              >
-                {savingEdit ? (
-                  <ActivityIndicator color={colors.textInverse} size="small" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>{t('admin.users.saveButton')}</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    gap: 14,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 4,
-  },
-  primaryBtnText: {
-    color: colors.textInverse,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 4,
+  backRow: { marginBottom: 4, alignItems: 'flex-start' },
+  searchInput: { flex: 1, minWidth: 220, maxWidth: 360 },
+  chip: {
+    minHeight: 34,
     paddingHorizontal: 12,
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: colors.text,
-  },
-  filterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  filterChipActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight,
-  },
-  filterChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textSecondary,
-  },
-  filterChipTextActive: {
-    color: colors.primaryHover,
-  },
-  emptyBox: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    padding: 24,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-  },
-  list: {
-    gap: 10,
-  },
-  userCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: 4,
-    padding: 14,
-    flexWrap: 'wrap',
-  },
-  userNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  userName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  userEmail: {
-    fontSize: 13,
-    color: colors.textSecondary,
-    marginTop: 2,
-  },
-  inactiveBadge: {
-    backgroundColor: colors.dangerLight,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 3,
-  },
-  inactiveBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.danger,
-  },
-  roleBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 4,
-  },
-  roleBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  cardActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  iconBtn: {
-    padding: 6,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    backgroundColor: colors.surfaceSubtle,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 480,
-    backgroundColor: colors.surface,
     borderRadius: 6,
-    padding: 20,
-    gap: 10,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.text,
-    marginBottom: 4,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text,
-    marginTop: 4,
-  },
-  input: {
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-    color: colors.text,
-    backgroundColor: colors.surfaceSubtle,
+    justifyContent: 'center',
   },
-  optionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  optionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  optionBtnActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight,
-  },
-  optionBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textSecondary,
-  },
-  optionBtnTextActive: {
-    color: colors.primaryHover,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 6,
-  },
-  modalFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 12,
-  },
-  cancelBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cancelBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text,
-  },
+  chipText: { fontSize: 13, fontWeight: '500' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
+  switchLabel: { fontSize: 13.5, flex: 1 },
+  loading: { paddingVertical: 32, alignItems: 'center' },
+  nameText: { fontSize: 13.5, fontWeight: '600' },
+  subText: { fontSize: 12 },
+  actions: { flexDirection: 'row', gap: 4 },
 });

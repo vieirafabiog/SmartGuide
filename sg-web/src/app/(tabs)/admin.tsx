@@ -1,173 +1,182 @@
-import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-} from 'react-native';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { colors } from '@/constants/colors';
-import { useAuth } from '@/context/AuthContext';
-import { UsersTab } from '@/components/admin/UsersTab';
-import { CategoriesMetricsTab } from '@/components/admin/CategoriesMetricsTab';
-import { ApiKeysTab } from '@/components/admin/ApiKeysTab';
-import { InstanceSettingsTab } from '@/components/admin/InstanceSettingsTab';
+import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
+import { AnalyticsTab } from '../../components/admin/AnalyticsTab';
+import { AssignmentsTab } from '../../components/admin/AssignmentsTab';
+import { GroupsTab } from '../../components/admin/GroupsTab';
+import { InboxTab } from '../../components/admin/InboxTab';
+import { QuizReviewsTab } from '../../components/admin/QuizReviewsTab';
+import { UsersTab } from '../../components/admin/UsersTab';
+import { CategoriesMetricsTab } from '../../components/admin/CategoriesMetricsTab';
+import { InstanceSettingsTab } from '../../components/admin/InstanceSettingsTab';
+import { ApiKeysTab } from '../../components/admin/ApiKeysTab';
+import { WebhooksTab } from '../../components/admin/WebhooksTab';
+import { CertificateTemplatesTab } from '../../components/admin/CertificateTemplatesTab';
 
-type AdminTabKey = 'users' | 'metrics' | 'api' | 'settings';
+type AdminTabKey =
+  | 'analytics'
+  | 'assignments'
+  | 'groups'
+  | 'quiz-reviews'
+  | 'inbox'
+  | 'certificate-templates'
+  | 'users'
+  | 'categories'
+  | 'webhooks'
+  | 'settings'
+  | 'api-keys';
 
-const ADMIN_TABS: { key: AdminTabKey; labelKey: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { key: 'users', labelKey: 'admin.tabs.users', icon: 'people-outline' },
-  { key: 'metrics', labelKey: 'admin.tabs.metrics', icon: 'bar-chart-outline' },
-  { key: 'api', labelKey: 'admin.tabs.apiKeys', icon: 'key-outline' },
-  { key: 'settings', labelKey: 'admin.tabs.instance', icon: 'settings-outline' },
-];
-
-export default function ManagementScreen() {
+export default function AdminScreen() {
   const { t } = useTranslation();
-  const router = useRouter();
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<AdminTabKey>('users');
+  const { theme } = useTheme();
+  const { width } = useWindowDimensions();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
 
-  if (user?.role !== 'admin') {
+  const isAdmin = user?.role === 'admin';
+  const isManager = user?.role === 'manager';
+  const isCreator = user?.role === 'creator';
+  const isDesktop = width >= 960;
+
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(
+    (params.tab as AdminTabKey) || (isCreator && !isAdmin ? 'certificate-templates' : 'analytics'),
+  );
+
+  useEffect(() => {
+    if (params.tab) {
+      setActiveTab(params.tab as AdminTabKey);
+    }
+  }, [params.tab]);
+
+  if (!isAdmin && !isManager && !isCreator) {
     return (
-      <View style={styles.deniedContainer}>
-        <Ionicons name="lock-closed-outline" size={44} color={colors.danger} />
-        <Text style={styles.deniedTitle}>{t('admin.restrictedTitle')}</Text>
-        <Text style={styles.deniedText}>{t('admin.restrictedMessage')}</Text>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/' as never)}>
-          <Text style={styles.backBtnText}>{t('admin.backHome')}</Text>
-        </TouchableOpacity>
+      <View style={[styles.denied, { backgroundColor: theme.bgCanvas }]}>
+        <Text style={[styles.deniedText, { color: theme.textSecondary }]}>
+          {t('assignments.restrictedAccess')}
+        </Text>
       </View>
     );
   }
 
+  const tabs: Array<{ key: AdminTabKey; label: string }> = [
+    ...(isAdmin || isManager
+      ? [
+          { key: 'analytics' as const, label: t('nav.analytics') },
+          { key: 'assignments' as const, label: t('nav.assignments') },
+          { key: 'groups' as const, label: t('nav.groups') },
+          { key: 'quiz-reviews' as const, label: t('nav.quizReviews') },
+          { key: 'inbox' as const, label: t('nav.inbox') },
+        ]
+      : []),
+    ...(isAdmin || isCreator
+      ? [{ key: 'certificate-templates' as const, label: t('nav.certTemplates') }]
+      : []),
+    ...(isAdmin
+      ? [
+          { key: 'users' as const, label: t('nav.users') },
+          { key: 'categories' as const, label: t('nav.categories') },
+          { key: 'webhooks' as const, label: t('nav.webhooks') },
+          { key: 'settings' as const, label: t('nav.settings') },
+          { key: 'api-keys' as const, label: t('nav.apiKeys') },
+        ]
+      : []),
+  ];
+
+  const handleSelect = (key: AdminTabKey) => {
+    setActiveTab(key);
+    router.setParams({ tab: key });
+  };
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.headerBlock}>
-        <Text style={styles.pageTitle}>{t('admin.title')}</Text>
-        <Text style={styles.pageSubtitle}>{t('admin.subtitle')}</Text>
-      </View>
+    <ScrollView
+      style={[styles.page, { backgroundColor: theme.bgCanvas }]}
+      contentContainerStyle={styles.pageContent}
+    >
+      {/* On mobile, show compact horizontal tab pills; on desktop, sidebar already handles sub-navigation */}
+      {!isDesktop ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.mobileTabs}
+        >
+          {tabs.map((t) => {
+            const active = activeTab === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                onPress={() => handleSelect(t.key)}
+                style={[
+                  styles.mobileTab,
+                  {
+                    backgroundColor: active ? theme.primary : theme.bgSurface,
+                    borderColor: active ? theme.primary : theme.borderDefault,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.mobileTabText,
+                    { color: active ? theme.onPrimary : theme.textSecondary },
+                  ]}
+                >
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
 
-      <View style={styles.tabBar}>
-        {ADMIN_TABS.map((tab) => {
-          const isActive = activeTab === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              style={[styles.tabButton, isActive && styles.tabButtonActive]}
-              onPress={() => setActiveTab(tab.key)}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={tab.icon}
-                size={16}
-                color={isActive ? colors.primaryHover : colors.textSecondary}
-              />
-              <Text style={[styles.tabButtonText, isActive && styles.tabButtonTextActive]}>
-                {t(tab.labelKey)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {activeTab === 'users' && <UsersTab currentUserId={user?.id} />}
-      {activeTab === 'metrics' && <CategoriesMetricsTab />}
-      {activeTab === 'api' && <ApiKeysTab />}
-      {activeTab === 'settings' && <InstanceSettingsTab />}
+      {activeTab === 'analytics' && (isAdmin || isManager) ? <AnalyticsTab /> : null}
+      {activeTab === 'assignments' && (isAdmin || isManager) ? <AssignmentsTab /> : null}
+      {activeTab === 'groups' && (isAdmin || isManager) ? <GroupsTab /> : null}
+      {activeTab === 'quiz-reviews' && (isAdmin || isManager) ? <QuizReviewsTab /> : null}
+      {activeTab === 'inbox' && (isAdmin || isManager) ? <InboxTab /> : null}
+      {activeTab === 'certificate-templates' && (isAdmin || isCreator) ? (
+        <CertificateTemplatesTab />
+      ) : null}
+      {activeTab === 'users' && isAdmin ? <UsersTab currentUserId={user?.id} /> : null}
+      {activeTab === 'categories' && isAdmin ? <CategoriesMetricsTab /> : null}
+      {activeTab === 'webhooks' && isAdmin ? <WebhooksTab /> : null}
+      {activeTab === 'settings' && isAdmin ? <InstanceSettingsTab /> : null}
+      {activeTab === 'api-keys' && isAdmin ? <ApiKeysTab /> : null}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
+  page: { flex: 1 },
+  pageContent: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 32,
   },
-  content: {
-    padding: 20,
-    maxWidth: 1120,
-    width: '100%',
-    alignSelf: 'center',
-    gap: 18,
-    paddingBottom: 40,
-  },
-  headerBlock: {
-    gap: 4,
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: colors.text,
-  },
-  pageSubtitle: {
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
-    paddingBottom: 12,
-  },
-  tabButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  mobileTabs: {
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 4,
+    marginBottom: 14,
+  },
+  mobileTab: {
+    minHeight: 32,
+    paddingHorizontal: 12,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
+    justifyContent: 'center',
   },
-  tabButtonActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight,
-  },
-  tabButtonText: {
+  mobileTabText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: colors.textSecondary,
+    fontWeight: '500',
   },
-  tabButtonTextActive: {
-    color: colors.primaryHover,
-    fontWeight: '700',
-  },
-  deniedContainer: {
+  denied: {
     flex: 1,
-    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-    gap: 12,
-  },
-  deniedTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: colors.text,
   },
   deniedText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 380,
-  },
-  backBtn: {
-    marginTop: 6,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 4,
-  },
-  backBtnText: {
-    color: colors.textInverse,
-    fontWeight: '700',
     fontSize: 14,
   },
 });

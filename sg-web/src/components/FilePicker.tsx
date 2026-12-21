@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef , useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +11,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { colors } from '../constants/colors';
+import { useTheme } from '../context/ThemeContext';
+import type { AppTheme } from '../constants/theme';
+import { showAlert } from '../utils/dialog';
 import { getServerUploadLimits } from '../services/serverConfig.service';
 import type { NativeUploadFile } from '../services/storage.service';
 import type { UploadLimits } from '../types/database';
@@ -41,11 +44,7 @@ function getExtension(fileName: string): string {
 }
 
 function showPickerAlert(title: string, message: string): void {
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
-    window.alert(`${title}\n\n${message}`);
-    return;
-  }
-  Alert.alert(title, message);
+  showAlert(title, message);
 }
 
 export const FilePicker: React.FC<FilePickerProps> = ({
@@ -57,6 +56,8 @@ export const FilePicker: React.FC<FilePickerProps> = ({
   buttonText = 'Selecionar Arquivo',
   iconName = 'cloud-upload-outline',
 }) => {
+  const { theme: colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadLimitsRef = useRef<UploadLimits | null>(null);
 
@@ -81,7 +82,71 @@ export const FilePicker: React.FC<FilePickerProps> = ({
           ? 'media_and_docs'
           : 'any';
 
+  const handleNativeDocumentPick = async () => {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: '*/*',
+      multiple,
+      copyToCacheDirectory: true,
+    });
+
+    if (result.canceled || !result.assets?.length) {
+      return;
+    }
+
+    const limits = uploadLimitsRef.current ?? (await getServerUploadLimits());
+    uploadLimitsRef.current = limits;
+
+    const selected: NativeUploadFile[] = [];
+    for (const asset of result.assets) {
+      const fileName = asset.name?.trim() || `document_${Date.now()}`;
+      const ext = getExtension(fileName);
+      const isImage = ALLOWED_IMAGE_EXTENSIONS.includes(ext);
+      const isVideo = ALLOWED_VIDEO_EXTENSIONS.includes(ext);
+      const isDocument = ALLOWED_DOCUMENT_EXTENSIONS.includes(ext);
+
+      if (!isImage && !isVideo && !isDocument) {
+        showPickerAlert('Arquivo não suportado', `O arquivo "${fileName}" não é permitido.`);
+        continue;
+      }
+
+      if (typeof asset.size === 'number') {
+        const sizeError = validateMediaSize(
+          asset.size,
+          isVideo ? 'video' : isDocument ? 'document' : 'image',
+          fileName,
+          limits,
+        );
+        if (sizeError) {
+          showPickerAlert('Arquivo inválido', sizeError);
+          continue;
+        }
+      }
+
+      selected.push({
+        uri: asset.uri,
+        name: fileName,
+        type: asset.mimeType || 'application/octet-stream',
+      });
+    }
+
+    if (selected.length > 0) {
+      onFilesSelected(selected);
+    }
+  };
+
   const handleNativePick = async () => {
+    if (allowedCategory === 'media_and_docs') {
+      Alert.alert('Selecionar anexo', 'Escolha de onde deseja enviar o arquivo:', [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Galeria (Fotos/Vídeos)', onPress: () => void handleNativeMediaPick() },
+        { text: 'Documentos (PDF, Office...)', onPress: () => void handleNativeDocumentPick() },
+      ]);
+      return;
+    }
+    await handleNativeMediaPick();
+  };
+
+  const handleNativeMediaPick = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(
@@ -224,7 +289,7 @@ export const FilePicker: React.FC<FilePickerProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   container: {
     marginVertical: 6,
   },

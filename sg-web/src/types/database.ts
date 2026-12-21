@@ -4,9 +4,11 @@
 
 export type SupportedLocale = 'pt-BR' | 'en' | 'es';
 
-export type UserRole = 'admin' | 'creator' | 'user';
+export type UserRole = 'admin' | 'manager' | 'creator' | 'user';
 
 export type TrainingStatus = 'draft' | 'published' | 'archived';
+
+export type TrainingLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export type AttachmentType = 'image' | 'video' | 'document';
 
@@ -31,8 +33,9 @@ export interface InstanceInfo {
     microsoft: boolean;
   };
   allowPublicSignup: boolean;
-  licenseConfigured: boolean;
-  licenseKeyHint: string | null;
+  certificateSignerName?: string | null;
+  certificateSignerRole?: string | null;
+  certificateFooterText?: string | null;
   uploadLimits?: UploadLimits;
 }
 
@@ -54,6 +57,7 @@ export interface Profile {
   avatar_url?: string | null;
   role: UserRole;
   is_active: boolean;
+  allow_oauth?: boolean;
   preferred_locale?: SupportedLocale;
   created_at?: string;
   updated_at?: string;
@@ -75,9 +79,18 @@ export interface Training {
   status: TrainingStatus;
   is_public: boolean;
   allow_comments?: boolean;
+  certificate_enabled?: boolean;
+  certificate_template_id?: string | null;
+  estimated_minutes?: number | null;
+  level?: TrainingLevel;
+  tags?: string[];
+  version?: number;
+  validity_days?: number | null;
+  require_acknowledgement?: boolean;
   rating_average?: number;
   rating_count?: number;
   created_by: string;
+  creator_name?: string | null;
   created_at: string;
   updated_at: string;
   categories?: Category[];

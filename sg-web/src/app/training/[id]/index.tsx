@@ -3,7 +3,7 @@
 // Réplica aprimorada do Power Apps com modo Visão Geral e Modo Estudo (Player)
 // ==============================================================================
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef , useMemo } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,6 @@ import {
   ActivityIndicator,
   Platform,
   Modal,
-  Alert,
   Linking,
   StyleProp,
   ViewStyle,
@@ -23,7 +22,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../../../constants/colors';
+import type { AppTheme } from '../../../constants/theme';
 import { translateApiError } from '../../../i18n/errorMapper';
 import { useAuth } from '../../../context/AuthContext';
 import { ApiError, getApiAuthToken } from '../../../services/apiClient';
@@ -33,16 +32,20 @@ import { progressService } from '../../../services/progress.service';
 import { offlineService } from '../../../services/offline.service';
 import { pdfService } from '../../../services/pdf.service';
 import { storageService } from '../../../services/storage.service';
+import { quizzesService, type HydratedQuiz } from '../../../services/quizzes.service';
+import { lmsService } from '../../../services/lms.service';
 import { Training, TrainingStep, StepAttachment } from '../../../types/database';
 import { RichTextViewer } from '../../../components/RichTextViewer';
 import { RatingStars } from '../../../components/RatingStars';
 import { StepCommentsSection } from '../../../components/StepCommentsSection';
 import { TrainingReviewsSection } from '../../../components/TrainingReviewsSection';
 import { AccessDeniedView } from '../../../components/AccessDeniedView';
-import { Header } from '../../../components/Header';
-import { Footer } from '../../../components/Footer';
+import { useTheme } from '../../../context/ThemeContext';
+import { QuizPlayer } from '../../../components/QuizPlayer';
+import { CoreButton, SectionCard, StatusPill, SurfaceCard } from '../../../components/ui/CoreUI';
 import { findReferencedInlineMediaIds } from '../../../utils/inlineMedia';
 import { canEditTraining, canManageTrainingOwnership } from '../../../utils/permissions';
+import { showAlert, showConfirm } from '../../../utils/dialog';
 
 function buildStepsSignature(list: readonly TrainingStep[]): string {
   return [...list]
@@ -84,16 +87,30 @@ function NativeVideoPlayer({
 }
 
 export default function TrainingPlayerScreen() {
-  const { id, fromTrainings } = useLocalSearchParams<{ id: string; fromTrainings?: string }>();
+  const { id, mode: initialModeParam } = useLocalSearchParams<{
+    id: string;
+    mode?: string;
+    fromTrainings?: string;
+  }>();
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuth();
+  const { theme } = useTheme();
+  const colors = theme;
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { t } = useTranslation();
 
-  // O progresso só funciona de fato quando o treinamento é aberto pela tela de treinamentos
-  const canTrackProgress = fromTrainings === 'true' || fromTrainings === '1';
-
   const [training, setTraining] = useState<Training | null>(null);
+  const canTrackProgress = Boolean(user && (!training || training.status === 'published'));
   const [steps, setSteps] = useState<TrainingStep[]>([]);
+  const [trainingQuizzes, setTrainingQuizzes] = useState<HydratedQuiz[]>([]);
+  const [ackStatus, setAckStatus] = useState<{
+    requireAcknowledgement: boolean;
+    acknowledged: boolean;
+    versionNumber: number;
+    acknowledgedAt: string | null;
+  } | null>(null);
+  const [signingAck, setSigningAck] = useState(false);
+  const [issuedCertCode, setIssuedCertCode] = useState<string | null>(null);
   const [resolvedCoverUrl, setResolvedCoverUrl] = useState('');
   const [resolvedMediaUrls, setResolvedMediaUrls] = useState<Record<string, string>>({});
   const [completedStepIds, setCompletedStepIds] = useState<string[]>([]);
@@ -123,8 +140,12 @@ export default function TrainingPlayerScreen() {
   const [expandedMedia, setExpandedMedia] = useState<StepAttachment | null>(null);
 
   // Modo da tela: 'overview' (visão geral/detalhes) ou 'study' (player de estudo)
-  const [mode, setMode] = useState<'overview' | 'study'>('overview');
+  const [mode, setMode] = useState<'overview' | 'study'>(
+    initialModeParam === 'study' ? 'study' : 'overview',
+  );
+  const [studyStage, setStudyStage] = useState<'step' | 'complete'>('step');
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [overviewQuestionStepIdx, setOverviewQuestionStepIdx] = useState(0);
   const scrollViewRef = useRef<ScrollView | null>(null);
 
   // Garante retorno ao topo sempre que abrir uma etapa ou trocar entre etapas/modos
@@ -138,7 +159,7 @@ export default function TrainingPlayerScreen() {
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [mode, currentStepIndex]);
+  }, [mode, studyStage, currentStepIndex]);
 
   // Carrega os dados do treinamento, etapas e progresso do usuário (com suporte offline instantâneo e auto-update)
   const loadData = useCallback(async () => {
@@ -262,15 +283,19 @@ export default function TrainingPlayerScreen() {
         setSteps(onlineSteps);
       }
 
-      // 5. Progresso: carrega se usuário logado e acompanhamento ativo
-      if (user && canTrackProgress) {
-        try {
-          const summary = await progressService.getTrainingProgress(id);
-          setCompletedStepIds(summary.steps.filter((s) => s.completed).map((s) => s.stepId));
-        } catch {
-          // Progresso opcional caso não esteja autenticado ou offline
-        }
+      // 5. Progresso, Avaliações e Termo de ciência
+      const [summaryRes, quizzesRes, ackRes] = await Promise.all([
+        user && canTrackProgress
+          ? progressService.getTrainingProgress(id).catch(() => null)
+          : Promise.resolve(null),
+        quizzesService.listForTraining(id, false).catch(() => []),
+        lmsService.getAcknowledgementStatus(id).catch(() => null),
+      ]);
+      if (summaryRes) {
+        setCompletedStepIds(summaryRes.steps.filter((s) => s.completed).map((s) => s.stepId));
       }
+      setTrainingQuizzes(quizzesRes);
+      if (ackRes) setAckStatus(ackRes);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
         await offlineService.removeOfflineTraining(id);
@@ -330,6 +355,45 @@ export default function TrainingPlayerScreen() {
     };
   }, [training?.cover_url, steps]);
 
+  const refreshAssessmentsAndAck = useCallback(async () => {
+    if (!id) return;
+    try {
+      const [qList, ack] = await Promise.all([
+        quizzesService.listForTraining(id, false),
+        lmsService.getAcknowledgementStatus(id).catch(() => null),
+      ]);
+      setTrainingQuizzes(qList);
+      if (ack) setAckStatus(ack);
+    } catch {
+      // offline
+    }
+  }, [id]);
+
+  const handleSignAcknowledgement = async () => {
+    if (!id || signingAck) return;
+    setSigningAck(true);
+    try {
+      const res = await lmsService.acknowledgeTraining(id);
+      setAckStatus((prev) => ({
+        requireAcknowledgement: prev?.requireAcknowledgement ?? true,
+        acknowledged: res.acknowledged,
+        versionNumber: res.versionNumber,
+        acknowledgedAt: res.acknowledgedAt,
+      }));
+      if (res.certificate?.code) {
+        setIssuedCertCode(res.certificate.code);
+      }
+      showAlert(t('common.success'), t('training.ackSigned', {
+        date: new Date(res.acknowledgedAt).toLocaleDateString(),
+        ver: res.versionNumber,
+      }));
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
+    } finally {
+      setSigningAck(false);
+    }
+  };
+
   // Ação: Baixar treinamento completo para uso offline
   const handleDownloadOffline = async () => {
     if (!id) return;
@@ -345,13 +409,13 @@ export default function TrainingPlayerScreen() {
 
       if (res.success) {
         setIsDownloaded(true);
-        alert(t('training.player.downloaded'));
+        showAlert(t('common.success'), t('training.player.downloaded'));
         loadData();
       } else {
-        alert(res.error || t('errors.unknownError'));
+        showAlert(t('common.error'), res.error || t('errors.unknownError'));
       }
     } catch (err: unknown) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setIsDownloading(false);
       setDownloadProgressMsg('');
@@ -364,36 +428,30 @@ export default function TrainingPlayerScreen() {
     if (!training) return;
     try {
       setIsPrinting(true);
-      await pdfService.generateTrainingPdf(training, steps);
+      await pdfService.generateTrainingPdf(training, steps, {
+        creatorName: training.creator_name || undefined,
+      });
     } catch (err: unknown) {
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     } finally {
       setIsPrinting(false);
     }
   };
 
   // Ação: Excluir download offline para liberar espaço no aparelho
-  const handleDeleteOffline = async () => {
+  const handleDeleteOffline = () => {
     if (!id) return;
-    const confirmDelete = async () => {
+    showConfirm(t('common.delete'), t('training.player.removeOfflineConfirm'), async () => {
       await offlineService.removeOfflineTraining(id);
       setIsDownloaded(false);
-      alert(t('training.player.offlineRemoved'));
-    };
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.confirm) {
-      if (window.confirm(t('training.player.removeOfflineConfirm'))) {
-        confirmDelete();
-      }
-    } else {
-      confirmDelete();
-    }
+      showAlert(t('common.success'), t('training.player.offlineRemoved'));
+    });
   };
 
   // Alterna o status de conclusão da etapa atual
   const toggleCurrentStepCompletion = async () => {
     if (!canTrackProgress) {
-      alert(t('training.player.previewModeNotice'));
+      showAlert(t('common.info'), t('training.player.previewModeNotice'));
       return;
     }
 
@@ -415,7 +473,7 @@ export default function TrainingPlayerScreen() {
       setCompletedStepIds((prev) =>
         isCompleted ? [...prev, currentStep.id] : prev.filter((sId) => sId !== currentStep.id)
       );
-      alert(translateApiError(err, 'errors.unknownError'));
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
     }
   };
 
@@ -424,6 +482,7 @@ export default function TrainingPlayerScreen() {
       const idx = steps.findIndex((s) => s.id === targetStepId);
       if (idx !== -1) {
         setCurrentStepIndex(idx);
+        setStudyStage('step');
         setMode('study');
       }
     },
@@ -489,10 +548,29 @@ export default function TrainingPlayerScreen() {
     }
   };
 
+  const stepIdSet = new Set(steps.map((s) => s.id));
+  const stepQuizzesByStepId = new Map<string, HydratedQuiz[]>();
+  const finalQuizzes: HydratedQuiz[] = [];
+  for (const qz of trainingQuizzes) {
+    if (qz.afterStepId && stepIdSet.has(qz.afterStepId)) {
+      const list = stepQuizzesByStepId.get(qz.afterStepId) ?? [];
+      list.push(qz);
+      stepQuizzesByStepId.set(qz.afterStepId, list);
+    } else {
+      finalQuizzes.push(qz);
+    }
+  }
+  const requiresAck = Boolean(training.require_acknowledgement || ackStatus?.requireAcknowledgement);
+  const hasCompletionStage = finalQuizzes.length > 0 || requiresAck;
+  const allStepsCompleted =
+    steps.length === 0 || steps.every((s) => completedStepIds.includes(s.id));
+  const firstIncompleteStepIndex = steps.findIndex((s) => !completedStepIds.includes(s.id));
+
   const progressPercent =
     steps.length > 0 ? Math.round((completedStepIds.length / steps.length) * 100) : 0;
   const currentStep = steps[currentStepIndex];
   const isCurrentStepCompleted = currentStep ? completedStepIds.includes(currentStep.id) : false;
+  const currentStepQuizzes = currentStep ? (stepQuizzesByStepId.get(currentStep.id) ?? []) : [];
   const canEdit = canEditTraining(user, training);
   const canManageOwnership = canManageTrainingOwnership(user, training);
 
@@ -513,37 +591,19 @@ export default function TrainingPlayerScreen() {
   const handleEditTraining = async () => {
     if (!training) return;
     if (training.status === 'archived') {
-      const confirmUnarchive = async () => {
-        try {
-          const updated = await trainingsService.updateTraining(training.id, { status: 'draft' });
-          setTraining(updated);
-          router.push(`/training/${training.id}/edit` as never);
-        } catch (err: unknown) {
-          alert(translateApiError(err, 'errors.unknownError'));
-        }
-      };
-
-      if (typeof window !== 'undefined' && window.confirm) {
-        if (
-          window.confirm(
-            t('training.edit.archivedPromptMessage')
-          )
-        ) {
-          await confirmUnarchive();
-        }
-      } else {
-        Alert.alert(
-          t('training.edit.archivedPromptTitle'),
-          t('training.edit.archivedPromptMessage'),
-          [
-            { text: t('common.cancel'), style: 'cancel' },
-            {
-              text: t('training.edit.unarchiveAndEdit'),
-              onPress: confirmUnarchive,
-            },
-          ]
-        );
-      }
+      showConfirm(
+        t('training.edit.archivedPromptTitle'),
+        t('training.edit.archivedPromptMessage'),
+        async () => {
+          try {
+            const updated = await trainingsService.updateTraining(training.id, { status: 'draft' });
+            setTraining(updated);
+            router.push(`/training/${training.id}/edit` as never);
+          } catch (err: unknown) {
+            showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
+          }
+        },
+      );
       return;
     }
 
@@ -551,9 +611,7 @@ export default function TrainingPlayerScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <Header />
-
+    <View style={[styles.container, { backgroundColor: theme.bgCanvas }]}>
       <ScrollView
         ref={scrollViewRef}
         style={styles.scrollArea}
@@ -635,25 +693,25 @@ export default function TrainingPlayerScreen() {
         {/* ---------------- MODO 1: VISÃO GERAL / DETALHES ---------------- */}
         {mode === 'overview' ? (
           <View>
-            {/* Banner de Capa */}
-            <View style={styles.bannerContainer}>
-              {training.cover_url ? (
+            {training.cover_url ? (
+              <View style={styles.bannerContainer}>
                 <Image
                   source={{ uri: resolvedCoverUrl || training.cover_url }}
                   style={styles.coverImage}
                   resizeMode="cover"
                 />
-              ) : (
-                <View style={styles.coverPlaceholder}>
-                  <Text style={styles.coverPlaceholderText}>SMART GUIDE</Text>
-                </View>
-              )}
-            </View>
+              </View>
+            ) : null}
 
             {/* Informações Principais */}
-            <View style={styles.infoCard}>
-              {/* Badges de Categorias */}
-              <View style={styles.badgeRow}>
+            <View
+              style={[
+                styles.infoCard,
+                { backgroundColor: theme.bgSurface, borderColor: theme.borderSubtle },
+              ]}
+            >
+              {/* Badges de Categorias + Metadados */}
+              <View style={[styles.badgeRow, { flexWrap: 'wrap', alignItems: 'center' }]}>
                 {(training.categories || []).map((cat) => (
                   <View
                     key={cat.id}
@@ -664,6 +722,34 @@ export default function TrainingPlayerScreen() {
                     </Text>
                   </View>
                 ))}
+                {training.level ? (
+                  <StatusPill label={t(`training.levels.${training.level}`)} tone="neutral" />
+                ) : null}
+                {training.estimated_minutes ? (
+                  <StatusPill label={`${training.estimated_minutes} min`} tone="neutral" />
+                ) : null}
+                <StatusPill label={`v${training.version ?? 1}`} tone="neutral" />
+                {trainingQuizzes.length > 0 ? (
+                  <StatusPill
+                    label={t('training.assessmentsSummary', { count: trainingQuizzes.length })}
+                    tone="primary"
+                  />
+                ) : null}
+                {requiresAck ? (
+                  <StatusPill
+                    label={
+                      ackStatus?.acknowledged
+                        ? t('training.ackSigned', {
+                            date: ackStatus.acknowledgedAt
+                              ? new Date(ackStatus.acknowledgedAt).toLocaleDateString()
+                              : '',
+                            ver: training.version ?? 1,
+                          })
+                        : t('training.ackTitle')
+                    }
+                    tone={ackStatus?.acknowledged ? 'ok' : 'warn'}
+                  />
+                ) : null}
               </View>
 
               <Text style={styles.trainingTitle}>{training.title}</Text>
@@ -706,21 +792,46 @@ export default function TrainingPlayerScreen() {
 
               {/* Botão de Iniciar Estudo */}
               {steps.length > 0 ? (
-                <TouchableOpacity
-                  style={styles.startStudyBtn}
-                  onPress={() => {
-                    // Começa na primeira etapa não concluída
-                    const firstIncomplete = steps.findIndex((s) => !completedStepIds.includes(s.id));
-                    setCurrentStepIndex(firstIncomplete !== -1 ? firstIncomplete : 0);
-                    setMode('study');
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="play" size={18} color={colors.textInverse} />
-                  <Text style={styles.startStudyBtnText}>
-                    {progressPercent > 0 ? t('training.player.continueStudy') : t('training.player.startStudy')}
-                  </Text>
-                </TouchableOpacity>
+                <View style={{ gap: 8, marginBottom: 20 }}>
+                  <TouchableOpacity
+                    style={[styles.startStudyBtn, { marginBottom: 0 }]}
+                    onPress={() => {
+                      const firstIncomplete = steps.findIndex((s) => !completedStepIds.includes(s.id));
+                      setCurrentStepIndex(firstIncomplete !== -1 ? firstIncomplete : 0);
+                      setStudyStage('step');
+                      setMode('study');
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="play" size={18} color={colors.textInverse} />
+                    <Text style={styles.startStudyBtnText}>
+                      {progressPercent > 0 ? t('training.player.continueStudy') : t('training.player.startStudy')}
+                    </Text>
+                  </TouchableOpacity>
+                  {hasCompletionStage ? (
+                    <CoreButton
+                      label={t('training.completionStage')}
+                      icon="checkmark-done-outline"
+                      variant="default"
+                      onPress={() => {
+                        setStudyStage('complete');
+                        setMode('study');
+                      }}
+                    />
+                  ) : null}
+                </View>
+              ) : hasCompletionStage ? (
+                <View style={{ marginBottom: 20 }}>
+                  <CoreButton
+                    label={t('training.completionStage')}
+                    icon="checkmark-done-outline"
+                    variant="primary"
+                    onPress={() => {
+                      setStudyStage('complete');
+                      setMode('study');
+                    }}
+                  />
+                </View>
               ) : (
                 <View style={styles.noStepsAlert}>
                   <Text style={styles.noStepsAlertText}>
@@ -810,12 +921,14 @@ export default function TrainingPlayerScreen() {
                 <Text style={styles.sectionHeading}>{t('training.edit.stepsTitle')}</Text>
                 {steps.map((step, idx) => {
                   const isDone = completedStepIds.includes(step.id);
+                  const stepQuizCount = (stepQuizzesByStepId.get(step.id) ?? []).length;
                   return (
                     <TouchableOpacity
                       key={step.id}
                       style={styles.stepItem}
                       onPress={() => {
                         setCurrentStepIndex(idx);
+                        setStudyStage('step');
                         setMode('study');
                       }}
                     >
@@ -830,12 +943,43 @@ export default function TrainingPlayerScreen() {
                         <Text style={[styles.stepTitle, isDone && styles.stepTitleDone]}>
                           {step.title}
                         </Text>
+                        {stepQuizCount > 0 ? (
+                          <StatusPill label={t('quiz.tabLabel')} tone="primary" />
+                        ) : null}
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                     </TouchableOpacity>
                   );
                 })}
               </View>
+
+              {/* Seção de Dúvidas do Treinamento (acesso direto na Visão Geral) */}
+              {steps.length > 0 && training.allow_comments !== false ? (
+                <View style={{ marginTop: 18 }}>
+                  <SectionCard title={t('training.askQuestionSection')} icon="chatbubbles-outline">
+                    {steps.length > 1 ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                        {steps.map((st, idx) => (
+                          <CoreButton
+                            key={st.id}
+                            label={`${idx + 1}. ${st.title}`}
+                            size="sm"
+                            variant={overviewQuestionStepIdx === idx ? 'primary' : 'default'}
+                            onPress={() => setOverviewQuestionStepIdx(idx)}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+                    <StepCommentsSection
+                      trainingId={training.id}
+                      stepId={(steps[overviewQuestionStepIdx] ?? steps[0])!.id}
+                      allowComments={true}
+                      currentUserId={user.id}
+                      canModerate={canManageOwnership}
+                    />
+                  </SectionCard>
+                </View>
+              ) : null}
 
               {/* Avaliações e Estrelas do Treinamento */}
               <TrainingReviewsSection
@@ -855,8 +999,110 @@ export default function TrainingPlayerScreen() {
               />
             </View>
           </View>
+        ) : studyStage === 'complete' ? (
+          /* ---------------- MODO 2B: CONCLUSÃO, AVALIAÇÕES FINAIS & TERMO ---------------- */
+          <View style={styles.studyCard}>
+            <SectionCard title={t('training.completionStage')} icon="checkmark-done-outline">
+              {!allStepsCompleted ? (
+                <View style={styles.previewModeBanner}>
+                  <Ionicons name="lock-closed-outline" size={18} color={colors.warnText} />
+                  <Text style={styles.previewModeText}>{t('training.completeAllStepsHint')}</Text>
+                  <CoreButton
+                    label={t('training.player.continueStudy')}
+                    size="sm"
+                    variant="primary"
+                    onPress={() => {
+                      setCurrentStepIndex(firstIncompleteStepIndex >= 0 ? firstIncompleteStepIndex : 0);
+                      setStudyStage('step');
+                    }}
+                  />
+                </View>
+              ) : null}
+
+              {issuedCertCode ? (
+                <SurfaceCard style={{ marginTop: 8, marginBottom: 12, borderColor: theme.okBorder, backgroundColor: theme.okBg }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <Text style={{ color: theme.okText, fontWeight: '700', fontSize: 13.5 }}>
+                      {t('quiz.viewCertificate')} ({issuedCertCode})
+                    </Text>
+                    <CoreButton
+                      label={t('quiz.viewCertificate')}
+                      size="sm"
+                      variant="primary"
+                      onPress={() => router.push(`/verify/${issuedCertCode}` as any)}
+                    />
+                  </View>
+                </SurfaceCard>
+              ) : null}
+
+              {allStepsCompleted &&
+                finalQuizzes.map((qz) => (
+                  <QuizPlayer
+                    key={qz.id}
+                    trainingId={training.id}
+                    quiz={qz}
+                    onAttemptCompleted={refreshAssessmentsAndAck}
+                  />
+                ))}
+
+              {requiresAck ? (
+                <SurfaceCard style={{ marginTop: 14, gap: 10 }}>
+                  <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>
+                    {t('training.ackTitle')}
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 13.5, lineHeight: 20 }}>
+                    {t('training.ackDescription', { ver: training.version ?? 1 })}
+                  </Text>
+                  {ackStatus?.acknowledged ? (
+                    <StatusPill
+                      label={t('training.ackSigned', {
+                        date: ackStatus.acknowledgedAt
+                          ? new Date(ackStatus.acknowledgedAt).toLocaleDateString()
+                          : '',
+                        ver: ackStatus.versionNumber,
+                      })}
+                      tone="ok"
+                    />
+                  ) : (
+                    <View style={{ alignItems: 'flex-start' }}>
+                      <CoreButton
+                        label={signingAck ? t('common.saving') : t('training.ackButton')}
+                        icon="create-outline"
+                        variant="primary"
+                        disabled={!allStepsCompleted || signingAck}
+                        onPress={() => void handleSignAcknowledgement()}
+                      />
+                    </View>
+                  )}
+                </SurfaceCard>
+              ) : null}
+
+              <View style={[styles.navButtonsRow, { marginTop: 20 }]}>
+                {steps.length > 0 ? (
+                  <CoreButton
+                    label={t('training.player.previousStep')}
+                    variant="default"
+                    onPress={() => {
+                      setCurrentStepIndex(steps.length - 1);
+                      setStudyStage('step');
+                    }}
+                  />
+                ) : (
+                  <View />
+                )}
+                <CoreButton
+                  label={t('training.player.overviewTab')}
+                  variant="primary"
+                  onPress={() => {
+                    setStudyStage('step');
+                    setMode('overview');
+                  }}
+                />
+              </View>
+            </SectionCard>
+          </View>
         ) : (
-          /* ---------------- MODO 2: PLAYER DE ESTUDO ---------------- */
+          /* ---------------- MODO 2A: PLAYER DE ESTUDO ---------------- */
           <View style={styles.studyCard}>
             {/* Cabeçalho do Player */}
             <View style={styles.playerHeader}>
@@ -1037,6 +1283,30 @@ export default function TrainingPlayerScreen() {
               </Text>
             </TouchableOpacity>
 
+            {/* Avaliações vinculadas a esta etapa (checkpoint) */}
+            {currentStepQuizzes.length > 0 ? (
+              <View style={{ marginTop: 14, gap: 10 }}>
+                {!isCurrentStepCompleted ? (
+                  <View style={styles.previewModeBanner}>
+                    <Ionicons name="lock-closed-outline" size={18} color={colors.warnText} />
+                    <Text style={styles.previewModeText}>
+                      {t('training.stepCheckpointHint', { step: currentStep?.title ?? '' })} —{' '}
+                      {t('training.player.markCompleted')}
+                    </Text>
+                  </View>
+                ) : (
+                  currentStepQuizzes.map((qz) => (
+                    <QuizPlayer
+                      key={qz.id}
+                      trainingId={training.id}
+                      quiz={qz}
+                      onAttemptCompleted={refreshAssessmentsAndAck}
+                    />
+                  ))
+                )}
+              </View>
+            ) : null}
+
             {/* Navegação entre Etapas (Anterior / Próxima) */}
             <View style={styles.navButtonsRow}>
               <TouchableOpacity
@@ -1055,6 +1325,13 @@ export default function TrainingPlayerScreen() {
                   }
                 >
                   <Text style={styles.navStepBtnPrimaryText}>{t('training.player.nextStep')}</Text>
+                </TouchableOpacity>
+              ) : hasCompletionStage ? (
+                <TouchableOpacity
+                  style={[styles.navStepBtn, styles.navStepBtnPrimary]}
+                  onPress={() => setStudyStage('complete')}
+                >
+                  <Text style={styles.navStepBtnPrimaryText}>{t('training.completionStage')}</Text>
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity
@@ -1162,13 +1439,11 @@ export default function TrainingPlayerScreen() {
           </Text>
         </View>
       </Modal>
-
-      <Footer />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppTheme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1358,7 +1633,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderLight,
     borderRadius: 3,
     marginBottom: 8,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: colors.surfaceSubtle,
   },
   stepItemLeft: {
     flexDirection: 'row',
@@ -1469,7 +1744,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 4,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -1485,13 +1760,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: colors.borderLight,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     marginBottom: 6,
   },
   attImage: {
     width: '100%',
     height: 340,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
   },
   expandBadge: {
     position: 'absolute',
@@ -1529,7 +1804,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: colors.surfaceSubtle,
     marginBottom: 24,
   },
   completeStepBtnDone: {
@@ -1668,9 +1943,9 @@ const styles = StyleSheet.create({
   },
   // Box Offline
   offlineBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.borderLight,
     borderRadius: 8,
     padding: 16,
     marginTop: 16,
@@ -1701,9 +1976,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 6,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: colors.infoLight,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
+    borderColor: colors.primaryBorder,
   },
   downloadOfflineBtnText: {
     fontSize: 13,
@@ -1715,11 +1990,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     marginTop: 14,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     padding: 12,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.borderLight,
   },
   downloadProgressText: {
     fontSize: 12,
@@ -1728,7 +2003,7 @@ const styles = StyleSheet.create({
   },
   downloadProgressBarBg: {
     height: 6,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: colors.borderLight,
     borderRadius: 3,
     overflow: 'hidden',
   },
@@ -1756,7 +2031,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: colors.successLight,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 4,
@@ -1764,7 +2039,7 @@ const styles = StyleSheet.create({
   offlineBadgeText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#15803D',
+    color: colors.successText,
   },
   removeOfflineBtn: {
     flexDirection: 'row',
@@ -1783,9 +2058,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#FEF3C7',
+    backgroundColor: colors.warningLight,
     borderWidth: 1,
-    borderColor: '#FCD34D',
+    borderColor: colors.warningBorder,
     borderRadius: 6,
     padding: 12,
     marginTop: 14,
@@ -1794,13 +2069,13 @@ const styles = StyleSheet.create({
   previewModeText: {
     flex: 1,
     fontSize: 12,
-    color: '#92400E',
+    color: colors.warningText,
     lineHeight: 16,
     fontWeight: '500',
   },
   completeStepBtnDisabled: {
     opacity: 0.5,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceHigh,
     borderColor: '#CBD5E1',
   },
   autoUpdateBanner: {
@@ -1844,7 +2119,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.borderLight,
     borderRadius: 6,

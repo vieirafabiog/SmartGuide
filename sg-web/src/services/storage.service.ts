@@ -1,8 +1,11 @@
+import { Platform } from 'react-native';
 import type { AttachmentType } from '@/types/database';
 import { apiClient } from './apiClient';
 import { getApiBaseUrl } from './serverConfig.service';
 
 export type StorageBucket = 'training-covers' | 'step-attachments' | 'instance-assets';
+
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
 export interface UploadedMediaResult {
   bucket: StorageBucket;
@@ -58,15 +61,52 @@ export const storageService = {
   async resolveMediaUrl(pathOrUrl: string | null | undefined): Promise<string> {
     if (!pathOrUrl) return '';
     if (
-      /^https?:\/\//i.test(pathOrUrl) ||
       pathOrUrl.startsWith('file://') ||
       pathOrUrl.startsWith('data:') ||
       pathOrUrl.startsWith('blob:')
     ) {
       return pathOrUrl;
     }
+
     const baseUrl = await getApiBaseUrl();
-    const normalized = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
-    return `${baseUrl}${normalized}`;
+    const isAlreadyHttp = /^https?:\/\//i.test(pathOrUrl);
+    const normalized = isAlreadyHttp
+      ? pathOrUrl
+      : pathOrUrl.startsWith('/')
+        ? pathOrUrl
+        : `/${pathOrUrl}`;
+
+    // On native mobile, <Image>, VideoView, and Linking.openURL do not send Bearer headers.
+    // Request a short-lived HMAC signed URL for protected media endpoints and cache it for 10 min.
+    if (
+      Platform.OS !== 'web' &&
+      !normalized.includes('token=') &&
+      normalized.includes('/api/v1/media/') &&
+      !normalized.includes('/api/v1/media/instance-assets/')
+    ) {
+      const cacheKey = `${baseUrl}|${normalized}`;
+      const cached = signedUrlCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.url;
+      }
+
+      try {
+        const res = await apiClient.get<{ signedUrl: string; expiresInSeconds?: number }>(
+          `/api/v1/media/sign?url=${encodeURIComponent(normalized)}`,
+        );
+        if (res.signedUrl) {
+          const fullSigned = /^https?:\/\//i.test(res.signedUrl)
+            ? res.signedUrl
+            : `${baseUrl}${res.signedUrl}`;
+          const ttlMs = Math.max(60_000, ((res.expiresInSeconds ?? 900) - 120) * 1000);
+          signedUrlCache.set(cacheKey, { url: fullSigned, expiresAt: Date.now() + ttlMs });
+          return fullSigned;
+        }
+      } catch {
+        // Fall back to direct URL if signing endpoint is unavailable
+      }
+    }
+
+    return isAlreadyHttp ? normalized : `${baseUrl}${normalized}`;
   },
 };
