@@ -30,6 +30,7 @@ import { registerNotificationAndAuthExtraRoutes } from './modules/notifications/
 import { registerPackageAndComplianceRoutes } from './modules/packages/sg-package.routes.js';
 import { registerPermissionRoutes } from './modules/permissions/permissions.routes.js';
 import { registerProgressRoutes } from './modules/progress/progress.routes.js';
+import { registerQuestionRoutes } from './modules/questions/questions.routes.js';
 import { registerQuizRoutes } from './modules/quizzes/quizzes.routes.js';
 import { registerReviewRoutes } from './modules/reviews/reviews.routes.js';
 import { registerStepsRoutes } from './modules/steps/steps.routes.js';
@@ -251,6 +252,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   registerPermissionRoutes(app, { db, auth });
   registerProgressRoutes(app, { db, auth });
   registerCommentRoutes(app, { db, auth });
+  registerQuestionRoutes(app, { db, auth });
   registerReviewRoutes(app, { db, auth });
   registerGroupRoutes(app, { db, auth });
   registerAssignmentRoutes(app, { db, auth });

@@ -20,6 +20,13 @@ import {
 } from '../../services/assignments.service';
 import { certificatesService, type CertificateItem } from '../../services/certificates.service';
 import {
+  questionsService,
+  type MyQuestionsResponse,
+  type StepQuestionItem,
+} from '../../services/questions.service';
+import { translateApiError } from '../../i18n/errorMapper';
+import { showAlert } from '../../utils/dialog';
+import {
   CoreButton,
   CoreInput,
   DataTable,
@@ -32,6 +39,7 @@ import {
 } from '../../components/ui/CoreUI';
 
 type StatusFilter = 'all' | 'mandatory' | 'overdue' | 'completed';
+type QuestionsTab = 'pending' | 'answered' | 'toAnswer';
 
 export default function MyLearningScreen() {
   const { t } = useTranslation();
@@ -49,23 +57,46 @@ export default function MyLearningScreen() {
     completed: 0,
   });
   const [recentCerts, setRecentCerts] = useState<CertificateItem[]>([]);
+  const [myQuestions, setMyQuestions] = useState<MyQuestionsResponse>({
+    pending: [],
+    answered: [],
+    toAnswer: [],
+    counts: { pending: 0, answered: 0, toAnswer: 0 },
+  });
+  const [questionsTab, setQuestionsTab] = useState<QuestionsTab>('pending');
+  const [answeringId, setAnsweringId] = useState<string | null>(null);
+  const [answerText, setAnswerText] = useState('');
+  const [sendingAnswer, setSendingAnswer] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
 
   const canCreate = user?.role === 'admin' || user?.role === 'creator';
+  const showToAnswerTab =
+    user?.role === 'admin' ||
+    user?.role === 'manager' ||
+    user?.role === 'creator' ||
+    myQuestions.toAnswer.length > 0;
   const isWide = width >= 900;
 
   const loadData = useCallback(async () => {
     try {
-      const [assignRes, certRes] = await Promise.all([
+      const [assignRes, certRes, qRes] = await Promise.all([
         assignmentsService.listMine(),
         certificatesService.listMine().catch(() => ({ certificates: [] })),
+        questionsService.listMine().catch(() => ({
+          pending: [],
+          answered: [],
+          toAnswer: [],
+          counts: { pending: 0, answered: 0, toAnswer: 0 },
+        })),
       ]);
       setAssignments(assignRes.assignments);
       setSummary(assignRes.summary);
       setRecentCerts(certRes.certificates);
+      setMyQuestions(qRes);
     } catch {
       // Keep current state on transient failure
     } finally {
@@ -78,6 +109,23 @@ export default function MyLearningScreen() {
     void loadData();
   }, [loadData]);
 
+  const handleQuickAnswer = async (q: StepQuestionItem) => {
+    const clean = answerText.trim();
+    if (!clean || sendingAnswer) return;
+    setSendingAnswer(true);
+    try {
+      await questionsService.answer(q.id, clean);
+      setAnsweringId(null);
+      setAnswerText('');
+      showAlert(t('common.success'), t('questions.answeredSuccess'));
+      await loadData();
+    } catch (err) {
+      showAlert(t('common.error'), translateApiError(err, 'errors.unknownError'));
+    } finally {
+      setSendingAnswer(false);
+    }
+  };
+
   const urgentItems = useMemo(
     () =>
       assignments
@@ -85,6 +133,12 @@ export default function MyLearningScreen() {
         .slice(0, 4),
     [assignments],
   );
+
+  const activeQuestionsList = useMemo(() => {
+    if (questionsTab === 'answered') return myQuestions.answered;
+    if (questionsTab === 'toAnswer') return myQuestions.toAnswer;
+    return myQuestions.pending;
+  }, [questionsTab, myQuestions]);
 
   const filtered = useMemo(() => {
     return assignments.filter((item) => {
@@ -210,6 +264,20 @@ export default function MyLearningScreen() {
         </View>
       ),
     },
+  ];
+
+  const questionTabs: Array<{ key: QuestionsTab; label: string; count: number }> = [
+    { key: 'pending', label: t('learning.myQuestionsPending'), count: myQuestions.counts.pending },
+    { key: 'answered', label: t('learning.myQuestionsAnswered'), count: myQuestions.counts.answered },
+    ...(showToAnswerTab
+      ? [
+          {
+            key: 'toAnswer' as const,
+            label: t('learning.myQuestionsToAnswer'),
+            count: myQuestions.counts.toAnswer,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -358,6 +426,154 @@ export default function MyLearningScreen() {
         </SectionCard>
       </View>
 
+      {/* Minhas dúvidas (Pendentes / Respondidas / Para responder) */}
+      <View style={{ marginBottom: 16 }}>
+        <SectionCard
+          title={t('learning.myQuestionsTitle')}
+          subtitle={t('learning.myQuestionsSubtitle')}
+          icon="help-circle-outline"
+          actionLabel={showToAnswerTab ? t('learning.viewAll') : undefined}
+          onAction={showToAnswerTab ? () => router.push('/admin?tab=inbox' as any) : undefined}
+        >
+          <View style={styles.qTabsRow}>
+            {questionTabs.map((tab) => {
+              const active = questionsTab === tab.key;
+              return (
+                <CoreButton
+                  key={tab.key}
+                  label={`${tab.label} (${tab.count})`}
+                  size="sm"
+                  variant={active ? 'primary' : 'default'}
+                  onPress={() => {
+                    setQuestionsTab(tab.key);
+                    setAnsweringId(null);
+                  }}
+                />
+              );
+            })}
+          </View>
+
+          {activeQuestionsList.length === 0 ? (
+            <Text style={[styles.emptySectionText, { color: theme.textMuted }]}>
+              {questionsTab === 'pending'
+                ? t('learning.noQuestionsPending')
+                : questionsTab === 'answered'
+                  ? t('learning.noQuestionsAnswered')
+                  : t('learning.noQuestionsToAnswer')}
+            </Text>
+          ) : (
+            <View style={styles.sectionList}>
+              {activeQuestionsList.slice(0, 6).map((q, idx) => (
+                <View
+                  key={q.id}
+                  style={[
+                    styles.qItem,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle, paddingTop: 10 },
+                  ]}
+                >
+                  <View style={styles.qItemHeader}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.linkTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+                        {q.subject}
+                      </Text>
+                      <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+                        {q.trainingTitle} · {q.stepTitle}
+                        {questionsTab === 'toAnswer' ? ` · ${q.authorName}` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.rowActions}>
+                      <StatusPill
+                        label={
+                          q.status === 'answered'
+                            ? t('questions.statusAnswered')
+                            : t('questions.statusPending')
+                        }
+                        tone={q.status === 'answered' ? 'ok' : 'warn'}
+                      />
+                      <CoreButton
+                        label={t('inbox.openStep')}
+                        size="sm"
+                        variant="ghost"
+                        onPress={() =>
+                          router.push(
+                            `/training/${q.trainingId}?mode=study&stepId=${q.stepId}` as any,
+                          )
+                        }
+                      />
+                      {questionsTab === 'toAnswer' && answeringId !== q.id ? (
+                        <CoreButton
+                          label={t('questions.answerAction')}
+                          size="sm"
+                          variant="tonal"
+                          onPress={() => {
+                            setAnsweringId(q.id);
+                            setAnswerText('');
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <Text
+                    style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 18 }}
+                    numberOfLines={2}
+                  >
+                    {q.body}
+                  </Text>
+
+                  {q.answer ? (
+                    <View
+                      style={[
+                        styles.qAnswerSnippet,
+                        { backgroundColor: theme.bgElevated, borderLeftColor: theme.primary },
+                      ]}
+                    >
+                      <Text style={{ color: theme.primary, fontSize: 11.5, fontWeight: '700' }}>
+                        {t('questions.officialAnswer')}
+                        {q.answeredByName ? ` · ${q.answeredByName}` : ''}
+                      </Text>
+                      <Text style={{ color: theme.textPrimary, fontSize: 13 }} numberOfLines={3}>
+                        {q.answer}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {answeringId === q.id ? (
+                    <View style={{ gap: 8, marginTop: 4 }}>
+                      <CoreInput
+                        value={answerText}
+                        onChangeText={setAnswerText}
+                        placeholder={t('questions.answerPlaceholder')}
+                        multiline
+                      />
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+                        <CoreButton
+                          label={t('common.cancel')}
+                          size="sm"
+                          variant="default"
+                          onPress={() => {
+                            setAnsweringId(null);
+                            setAnswerText('');
+                          }}
+                        />
+                        <CoreButton
+                          label={sendingAnswer ? t('common.saving') : t('questions.sendAnswerBtn')}
+                          icon="send-outline"
+                          size="sm"
+                          variant="primary"
+                          disabled={sendingAnswer || !answerText.trim()}
+                          onPress={() => void handleQuickAnswer(q)}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          )}
+        </SectionCard>
+      </View>
+
       <FilterBar>
         <CoreInput
           value={search}
@@ -449,6 +665,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  qTabsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  qItem: {
+    gap: 6,
+  },
+  qItemHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  qAnswerSnippet: {
+    borderLeftWidth: 3,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 2,
   },
   linkTitle: {
     fontSize: 13.5,

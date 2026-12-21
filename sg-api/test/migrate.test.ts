@@ -99,6 +99,7 @@ describe('Postgres pool health & advisory-lock migration runner', () => {
       '0005_user_allow_oauth',
       '0006_multi_quiz_version_workflow',
       '0007_certificates_vapid_enterprise',
+      '0008_step_questions',
     ]);
 
     const commentsSql = readFileSync(

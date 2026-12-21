@@ -607,6 +607,39 @@ export const webhooks = pgTable('webhooks', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const STEP_QUESTION_STATUSES = ['pending', 'answered'] as const;
+export type StepQuestionStatus = (typeof STEP_QUESTION_STATUSES)[number];
+
+export const stepQuestions = pgTable(
+  'step_questions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    trainingId: uuid('training_id')
+      .notNull()
+      .references(() => trainings.id, { onDelete: 'cascade' }),
+    stepId: uuid('step_id')
+      .notNull()
+      .references(() => trainingSteps.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    isPrivate: boolean('is_private').notNull().default(false),
+    status: text('status', { enum: STEP_QUESTION_STATUSES }).notNull().default('pending'),
+    answer: text('answer'),
+    answeredBy: text('answered_by').references(() => user.id, { onDelete: 'set null' }),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('step_questions_step_created_idx').on(table.stepId, table.createdAt),
+    index('step_questions_user_status_idx').on(table.userId, table.status),
+    index('step_questions_training_status_idx').on(table.trainingId, table.status),
+  ],
+);
+
 export const pushSubscriptions = pgTable(
   'push_subscriptions',
   {

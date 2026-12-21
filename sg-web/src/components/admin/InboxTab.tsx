@@ -3,14 +3,10 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../context/ThemeContext';
-import { lmsService, type InboxCommentItem } from '../../services/lms.service';
-import { commentsService } from '../../services/comments.service';
-import { translateApiError } from '../../i18n/errorMapper';
+import { questionsService, type StepQuestionItem } from '../../services/questions.service';
+import { formatLocalizedDate, translateApiError } from '../../i18n/errorMapper';
 import { showAlert } from '../../utils/dialog';
-import {
-  AsyncCombobox,
-  fetchTrainingOptions,
-} from '../ui/AsyncCombobox';
+import { AsyncCombobox, fetchTrainingOptions } from '../ui/AsyncCombobox';
 import {
   CoreButton,
   CoreInput,
@@ -21,14 +17,14 @@ import {
   SurfaceCard,
 } from '../ui/CoreUI';
 
-type InboxFilter = 'all' | 'unanswered' | 'answered';
+type InboxFilter = 'all' | 'pending' | 'answered';
 
 export function InboxTab() {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const router = useRouter();
 
-  const [items, setItems] = useState<InboxCommentItem[]>([]);
+  const [items, setItems] = useState<StepQuestionItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<InboxFilter>('all');
   const [search, setSearch] = useState('');
   const [trainingFilter, setTrainingFilter] = useState<string | null>(null);
@@ -41,7 +37,7 @@ export function InboxTab() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await lmsService.listInboxQuestions({
+      const list = await questionsService.listInbox({
         status: statusFilter,
         search: search.trim() || undefined,
         trainingId: trainingFilter,
@@ -59,19 +55,15 @@ export function InboxTab() {
     return () => clearTimeout(timer);
   }, [load]);
 
-  const handleSendReply = async (item: InboxCommentItem) => {
+  const handleSendAnswer = async (item: StepQuestionItem) => {
     const trimmed = replyText.trim();
     if (!trimmed) return;
     setSendingReply(true);
     try {
-      await commentsService.createStepComment(item.trainingId, item.stepId, {
-        content: trimmed,
-        parentId: item.id,
-        isPrivate: item.isPrivate,
-      });
+      await questionsService.answer(item.id, trimmed);
       setReplyingId(null);
       setReplyText('');
-      showAlert(t('common.success'), t('inbox.replySent'));
+      showAlert(t('common.success'), t('questions.answeredSuccess'));
       await load();
     } catch (err) {
       showAlert(t('common.error'), translateApiError(err));
@@ -102,16 +94,16 @@ export function InboxTab() {
         {(
           [
             { key: 'all', label: t('common.all') },
-            { key: 'unanswered', label: t('inbox.filterUnanswered') },
+            { key: 'pending', label: t('inbox.filterUnanswered') },
             { key: 'answered', label: t('inbox.filterAnswered') },
           ] as Array<{ key: InboxFilter; label: string }>
-        ).map((item) => (
+        ).map((tab) => (
           <CoreButton
-            key={item.key}
-            label={item.label}
+            key={tab.key}
+            label={tab.label}
             size="sm"
-            variant={statusFilter === item.key ? 'primary' : 'default'}
-            onPress={() => setStatusFilter(item.key)}
+            variant={statusFilter === tab.key ? 'primary' : 'default'}
+            onPress={() => setStatusFilter(tab.key)}
           />
         ))}
       </FilterBar>
@@ -125,62 +117,69 @@ export function InboxTab() {
           <Text style={{ color: theme.textPrimary, fontWeight: '600', fontSize: 14.5 }}>
             {t('inbox.emptyTitle')}
           </Text>
-          <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-            {t('inbox.emptyHint')}
-          </Text>
+          <Text style={{ color: theme.textMuted, fontSize: 13 }}>{t('inbox.emptyHint')}</Text>
         </SurfaceCard>
       ) : (
         <View style={{ gap: 12 }}>
           {items.map((item) => (
             <SectionCard
               key={item.id}
-              title={`${item.trainingTitle} · ${item.stepTitle}`}
-              icon="chatbubble-ellipses-outline"
+              title={`${item.trainingTitle ?? ''} · ${item.stepTitle ?? ''}`}
+              icon="help-circle-outline"
               actionLabel={t('inbox.openStep')}
-              onAction={() => router.push(`/training/${item.trainingId}?mode=study` as any)}
+              onAction={() =>
+                router.push(`/training/${item.trainingId}?mode=study&stepId=${item.stepId}` as any)
+              }
             >
               <View style={styles.metaRow}>
-                <Text style={[styles.bold, { color: theme.textPrimary }]}>
-                  {item.authorName} ({item.authorEmail})
-                </Text>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[styles.subject, { color: theme.textPrimary }]}>{item.subject}</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 12.5 }}>
+                    {item.authorName} ({item.authorEmail}) · {formatLocalizedDate(item.createdAt)}
+                  </Text>
+                </View>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                   {item.isPrivate ? (
-                    <StatusPill label={t('training.comments.privateBadge')} tone="warn" />
+                    <StatusPill label={t('questions.privateBadge')} tone="neutral" />
                   ) : null}
                   <StatusPill
-                    label={item.isAnswered ? t('inbox.statusAnswered') : t('inbox.statusPending')}
-                    tone={item.isAnswered ? 'ok' : 'warn'}
+                    label={
+                      item.status === 'answered'
+                        ? t('inbox.statusAnswered')
+                        : t('inbox.statusPending')
+                    }
+                    tone={item.status === 'answered' ? 'ok' : 'warn'}
                   />
-                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-                    {new Date(item.createdAt).toLocaleString()}
-                  </Text>
                 </View>
               </View>
 
-              <Text style={[styles.questionBody, { color: theme.textPrimary }]}>
-                {item.content}
+              <Text style={[styles.questionBody, { color: theme.textSecondary }]}>
+                {item.body}
               </Text>
 
-              {item.replies.length > 0 ? (
-                <View style={[styles.repliesWrap, { borderLeftColor: theme.borderDefault }]}>
-                  {item.replies.map((rep) => (
-                    <View
-                      key={rep.id}
-                      style={[styles.replyItem, { backgroundColor: theme.bgElevated }]}
-                    >
-                      <View style={styles.metaRow}>
-                        <Text style={[styles.bold, { color: theme.textPrimary, fontSize: 12.5 }]}>
-                          {rep.authorName}
-                        </Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>
-                          {new Date(rep.createdAt).toLocaleString()}
-                        </Text>
-                      </View>
-                      <Text style={{ color: theme.textSecondary, fontSize: 13.5, marginTop: 4 }}>
-                        {rep.content}
-                      </Text>
-                    </View>
-                  ))}
+              {item.answer ? (
+                <View
+                  style={[
+                    styles.answerBox,
+                    {
+                      backgroundColor: theme.bgElevated,
+                      borderLeftColor: theme.primary,
+                      borderColor: theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <View style={styles.metaRow}>
+                    <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
+                      {t('questions.officialAnswer')}
+                    </Text>
+                    <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>
+                      {item.answeredByName ?? ''}
+                      {item.answeredAt ? ` · ${formatLocalizedDate(item.answeredAt)}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={{ color: theme.textPrimary, fontSize: 13.5, marginTop: 4 }}>
+                    {item.answer}
+                  </Text>
                 </View>
               ) : null}
 
@@ -189,7 +188,7 @@ export function InboxTab() {
                   <CoreInput
                     value={replyText}
                     onChangeText={setReplyText}
-                    placeholder={t('inbox.replyPlaceholder')}
+                    placeholder={t('questions.answerPlaceholder')}
                     multiline
                   />
                   <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
@@ -203,25 +202,29 @@ export function InboxTab() {
                       }}
                     />
                     <CoreButton
-                      label={sendingReply ? t('common.saving') : t('inbox.sendReply')}
+                      label={sendingReply ? t('common.saving') : t('questions.sendAnswerBtn')}
                       icon="send-outline"
                       size="sm"
                       variant="primary"
                       disabled={sendingReply || !replyText.trim()}
-                      onPress={() => void handleSendReply(item)}
+                      onPress={() => void handleSendAnswer(item)}
                     />
                   </View>
                 </View>
               ) : (
                 <View style={{ alignItems: 'flex-start', marginTop: 10 }}>
                   <CoreButton
-                    label={t('inbox.replyAction')}
+                    label={
+                      item.status === 'answered'
+                        ? t('questions.editAnswerAction')
+                        : t('questions.answerAction')
+                    }
                     icon="return-down-forward-outline"
                     size="sm"
                     variant="tonal"
                     onPress={() => {
                       setReplyingId(item.id);
-                      setReplyText('');
+                      setReplyText(item.answer ?? '');
                     }}
                   />
                 </View>
@@ -240,20 +243,17 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     flexWrap: 'wrap',
     gap: 8,
   },
-  bold: { fontSize: 13.5, fontWeight: '600' },
+  subject: { fontSize: 14.5, fontWeight: '700' },
   questionBody: { fontSize: 14, lineHeight: 21, marginTop: 8 },
-  repliesWrap: {
+  answerBox: {
     marginTop: 12,
-    paddingLeft: 12,
-    borderLeftWidth: 2,
-    gap: 8,
-  },
-  replyItem: {
     padding: 10,
     borderRadius: 6,
+    borderWidth: 1,
+    borderLeftWidth: 3,
   },
 });

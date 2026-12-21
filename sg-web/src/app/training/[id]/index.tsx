@@ -38,6 +38,7 @@ import { Training, TrainingStep, StepAttachment } from '../../../types/database'
 import { RichTextViewer } from '../../../components/RichTextViewer';
 import { RatingStars } from '../../../components/RatingStars';
 import { StepCommentsSection } from '../../../components/StepCommentsSection';
+import { StepQuestionsSection } from '../../../components/StepQuestionsSection';
 import { TrainingReviewsSection } from '../../../components/TrainingReviewsSection';
 import { AccessDeniedView } from '../../../components/AccessDeniedView';
 import { useTheme } from '../../../context/ThemeContext';
@@ -87,9 +88,10 @@ function NativeVideoPlayer({
 }
 
 export default function TrainingPlayerScreen() {
-  const { id, mode: initialModeParam } = useLocalSearchParams<{
+  const { id, mode: initialModeParam, stepId: initialStepIdParam } = useLocalSearchParams<{
     id: string;
     mode?: string;
+    stepId?: string;
     fromTrainings?: string;
   }>();
   const router = useRouter();
@@ -145,8 +147,22 @@ export default function TrainingPlayerScreen() {
   );
   const [studyStage, setStudyStage] = useState<'step' | 'complete'>('step');
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  const [overviewQuestionStepIdx, setOverviewQuestionStepIdx] = useState(0);
+  const [studyCommunityTab, setStudyCommunityTab] = useState<'questions' | 'comments'>('questions');
+  const appliedStepIdRef = useRef<string | null>(null);
   const scrollViewRef = useRef<ScrollView | null>(null);
+
+  useEffect(() => {
+    if (!initialStepIdParam || steps.length === 0) return;
+    if (appliedStepIdRef.current === initialStepIdParam) return;
+    const idx = steps.findIndex((s) => s.id === initialStepIdParam);
+    if (idx !== -1) {
+      appliedStepIdRef.current = initialStepIdParam;
+      setCurrentStepIndex(idx);
+      setStudyStage('step');
+      setMode('study');
+      setStudyCommunityTab('questions');
+    }
+  }, [initialStepIdParam, steps]);
 
   // Garante retorno ao topo sempre que abrir uma etapa ou trocar entre etapas/modos
   useEffect(() => {
@@ -953,34 +969,6 @@ export default function TrainingPlayerScreen() {
                 })}
               </View>
 
-              {/* Seção de Dúvidas do Treinamento (acesso direto na Visão Geral) */}
-              {steps.length > 0 && training.allow_comments !== false ? (
-                <View style={{ marginTop: 18 }}>
-                  <SectionCard title={t('training.askQuestionSection')} icon="chatbubbles-outline">
-                    {steps.length > 1 ? (
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                        {steps.map((st, idx) => (
-                          <CoreButton
-                            key={st.id}
-                            label={`${idx + 1}. ${st.title}`}
-                            size="sm"
-                            variant={overviewQuestionStepIdx === idx ? 'primary' : 'default'}
-                            onPress={() => setOverviewQuestionStepIdx(idx)}
-                          />
-                        ))}
-                      </View>
-                    ) : null}
-                    <StepCommentsSection
-                      trainingId={training.id}
-                      stepId={(steps[overviewQuestionStepIdx] ?? steps[0])!.id}
-                      allowComments={true}
-                      currentUserId={user.id}
-                      canModerate={canManageOwnership}
-                    />
-                  </SectionCard>
-                </View>
-              ) : null}
-
               {/* Avaliações e Estrelas do Treinamento */}
               <TrainingReviewsSection
                 trainingId={training.id}
@@ -1343,16 +1331,39 @@ export default function TrainingPlayerScreen() {
               )}
             </View>
 
-            {/* Comentários e Respostas da Etapa */}
-            {currentStep && (
-              <StepCommentsSection
-                trainingId={training.id}
-                stepId={currentStep.id}
-                allowComments={training.allow_comments !== false}
-                currentUserId={user.id}
-                canModerate={canManageOwnership}
-              />
-            )}
+            {/* Dúvidas da Etapa (Q&A formal) e Comentários da Etapa (separados) */}
+            {currentStep ? (
+              <View style={{ marginTop: 22, paddingTop: 18, borderTopWidth: 1, borderTopColor: theme.borderSubtle, gap: 14 }}>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <CoreButton
+                    label={t('questions.stepTab')}
+                    icon="help-circle-outline"
+                    size="sm"
+                    variant={studyCommunityTab === 'questions' ? 'primary' : 'default'}
+                    onPress={() => setStudyCommunityTab('questions')}
+                  />
+                  <CoreButton
+                    label={t('training.comments.title')}
+                    icon="chatbubbles-outline"
+                    size="sm"
+                    variant={studyCommunityTab === 'comments' ? 'primary' : 'default'}
+                    onPress={() => setStudyCommunityTab('comments')}
+                  />
+                </View>
+
+                {studyCommunityTab === 'questions' ? (
+                  <StepQuestionsSection stepId={currentStep.id} />
+                ) : (
+                  <StepCommentsSection
+                    trainingId={training.id}
+                    stepId={currentStep.id}
+                    allowComments={training.allow_comments !== false}
+                    currentUserId={user.id}
+                    canModerate={canManageOwnership}
+                  />
+                )}
+              </View>
+            ) : null}
           </View>
         )}
       </ScrollView>

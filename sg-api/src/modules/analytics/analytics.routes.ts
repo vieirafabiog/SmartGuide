@@ -9,7 +9,7 @@ import {
   groups,
   quizAttempts,
   quizzes,
-  stepComments,
+  stepQuestions,
   trainingAcknowledgements,
   trainingAssignments,
   trainingProgress,
@@ -61,7 +61,7 @@ export function registerAnalyticsAndSearchRoutes(
         allQuizzes,
         allProgress,
         allReviews,
-        allComments,
+        allQuestions,
       ] = await Promise.all([
         deps.db
           .select({ id: user.id, name: user.name, email: user.email, role: user.role, isActive: user.isActive })
@@ -90,8 +90,8 @@ export function registerAnalyticsAndSearchRoutes(
           .select({ trainingId: trainingReviews.trainingId, rating: trainingReviews.rating })
           .from(trainingReviews),
         deps.db
-          .select({ id: stepComments.id, parentId: stepComments.parentId })
-          .from(stepComments),
+          .select({ id: stepQuestions.id, status: stepQuestions.status })
+          .from(stepQuestions),
       ]);
 
       // Optional group scoping for users
@@ -163,13 +163,8 @@ export function registerAnalyticsAndSearchRoutes(
             )
           : 0;
 
-      // Unanswered Q&A questions
-      const answeredParentIds = new Set(
-        allComments.filter((c) => c.parentId).map((c) => c.parentId!),
-      );
-      const unansweredQuestions = allComments.filter(
-        (c) => !c.parentId && !answeredParentIds.has(c.id),
-      ).length;
+      // Unanswered Q&A questions (formal step_questions)
+      const unansweredQuestions = allQuestions.filter((q) => q.status === 'pending').length;
 
       // Department compliance & overdue items
       const now = Date.now();

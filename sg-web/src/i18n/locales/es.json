@@ -28,7 +28,8 @@
     "updatedAt": "Actualizado el",
     "total": "total",
     "color": "Color",
-    "done": "Listo"
+    "done": "Listo",
+    "info": "Información"
   },
   "roles": {
     "admin": "Administrador",
@@ -285,7 +286,16 @@
       "creatorBadge": "CREADOR",
       "creatorProtected": "No se puede eliminar al creador original de la capacitación.",
       "removeConfirm": "¿Quitar el acceso de {{name}}?",
-      "accessGranted": "¡Acceso concedido con éxito a {{name}}!"
+      "accessGranted": "¡Acceso concedido con éxito a {{name}}!",
+      "addUser": "Agregar usuario",
+      "grantAccess": "Conceder acceso",
+      "permissionLevel": "Nivel de permiso",
+      "searchUser": "Buscar usuario por nombre o correo...",
+      "levels": {
+        "owner": "Propietario",
+        "editor": "Editor",
+        "viewer": "Visualizador"
+      }
     },
     "progressReport": {
       "backToTraining": "Volver a la Capacitación",
@@ -365,7 +375,7 @@
     "comments": {
       "title": "Comentarios del Paso",
       "disabledNotice": "Los comentarios están desactivados para esta capacitación.",
-      "placeholder": "Escribe una duda o comentario sobre este paso...",
+      "placeholder": "Escribe un comentario sobre esta etapa...",
       "visibilityPublic": "Público (todos lo ven)",
       "visibilityPrivate": "Solo propietarios",
       "send": "Publicar",
@@ -655,7 +665,16 @@
     "actionContinue": "Continuar",
     "actionReview": "Revisar",
     "emptyTitle": "Sin entrenamientos asignados",
-    "emptySubtitle": "Explora el catálogo para ver los entrenamientos disponibles."
+    "emptySubtitle": "Explora el catálogo para ver los entrenamientos disponibles.",
+    "inProgress": "En curso",
+    "myQuestionsTitle": "Mis dudas",
+    "myQuestionsSubtitle": "Seguimiento de tus preguntas por etapa y dudas pendientes de respuesta",
+    "myQuestionsPending": "Pendientes",
+    "myQuestionsAnswered": "Respondidas",
+    "myQuestionsToAnswer": "Por responder",
+    "noQuestionsPending": "No tienes dudas pendientes en este momento.",
+    "noQuestionsAnswered": "Aún no hay dudas respondidas.",
+    "noQuestionsToAnswer": "No hay dudas pendientes esperando tu respuesta."
   },
   "certificates": {
     "title": "Certificados",
@@ -709,7 +728,13 @@
     "clearSelection": "Limpiar",
     "noAvailable": "Todos los colaboradores ya están vinculados o no coinciden con la búsqueda.",
     "noManager": "Sin gerente asignado",
-    "membersSubtitle": "Administra los integrantes vinculados al departamento"
+    "membersSubtitle": "Administra los integrantes vinculados al departamento",
+    "addMember": "Agregar colaborador",
+    "createTitle": "Nuevo departamento",
+    "editTitle": "Editar departamento",
+    "managerLabel": "Gestor responsable",
+    "membersAction": "Miembros",
+    "membersCountLabel": "colaborador(es)"
   },
   "assignments": {
     "title": "Asignaciones",
@@ -981,7 +1006,34 @@
       "frame": "Marco completo",
       "accent_top": "Franja superior",
       "accent_left": "Franja lateral",
-      "none": "Limpio"
+      "none": "Limpio",
+      "solid": "Simple"
     }
+  },
+  "questions": {
+    "stepTab": "Dudas de la etapa",
+    "stepTitle": "Dudas de esta etapa",
+    "stepSubtitle": "Envía una duda formal al instructor sobre el contenido de esta etapa",
+    "newQuestionBtn": "Hacer una pregunta",
+    "subjectLabel": "Asunto de la duda *",
+    "subjectPlaceholder": "Ej.: ¿Cómo completar el campo de referencia en esta etapa?",
+    "bodyLabel": "Descripción detallada *",
+    "bodyPlaceholder": "Describe tu duda con detalle para que el instructor pueda ayudarte...",
+    "privateLabel": "Privada (visible solo para ti y los instructores)",
+    "publicLabel": "Pública (visible para otros participantes de esta etapa)",
+    "privateBadge": "Privada",
+    "submitBtn": "Enviar duda",
+    "createdSuccess": "Tu duda fue registrada y enviada al responsable de la capacitación.",
+    "emptyTitle": "No hay dudas registradas en esta etapa",
+    "emptyHint": "Haz clic en \"Hacer una pregunta\" para enviar una consulta formal al instructor.",
+    "statusPending": "Pendiente",
+    "statusAnswered": "Respondida",
+    "officialAnswer": "Respuesta oficial",
+    "answerAction": "Responder",
+    "editAnswerAction": "Editar respuesta",
+    "answerPlaceholder": "Escribe la respuesta oficial para esta duda...",
+    "sendAnswerBtn": "Enviar respuesta",
+    "answeredSuccess": "Respuesta guardada correctamente.",
+    "deleteConfirm": "¿Estás seguro de que deseas eliminar esta duda?"
   }
 }
