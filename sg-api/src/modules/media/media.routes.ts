@@ -379,6 +379,76 @@ export function registerMediaRoutes(
     },
   );
 
+  app.get(
+    '/api/v1/media/sign',
+    { preHandler: [guards.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const query = request.query as { url?: string };
+      const rawUrl = typeof query.url === 'string' ? query.url.trim() : '';
+      if (!rawUrl) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_REQUEST',
+          message: 'Query parameter "url" is required',
+        });
+      }
+
+      let pathname = rawUrl;
+      if (/^https?:\/\//i.test(rawUrl)) {
+        try {
+          pathname = new URL(rawUrl).pathname;
+        } catch {
+          return reply.code(400).send({
+            errorCode: 'INVALID_REQUEST',
+            message: 'Invalid media URL',
+          });
+        }
+      } else {
+        const qIdx = rawUrl.indexOf('?');
+        if (qIdx !== -1) pathname = rawUrl.slice(0, qIdx);
+      }
+
+      const match = /^\/api\/v1\/media\/([^/]+)\/(.+)$/.exec(pathname);
+      if (!match || !match[1] || !match[2] || !isValidBucket(match[1])) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_BUCKET',
+          message: 'URL must match /api/v1/media/:bucket/:key',
+        });
+      }
+
+      const bucket = match[1];
+      let key = match[2];
+      try {
+        key = decodeURIComponent(key);
+      } catch {
+        // keep raw key
+      }
+
+      if (accessChecker && !deps.env.STORAGE_PUBLIC_MEDIA && bucket !== 'instance-assets') {
+        const allowed = await accessChecker(request.currentUser!, bucket, key);
+        if (!allowed) {
+          return reply.code(403).send({
+            errorCode: 'FORBIDDEN',
+            message: 'You do not have permission to access this media file',
+          });
+        }
+      }
+
+      const token = signMediaToken(
+        bucket,
+        key,
+        deps.env.BETTER_AUTH_SECRET,
+        DEFAULT_MEDIA_TOKEN_TTL_SEC,
+        nowFn(),
+      );
+      const basePath = `/api/v1/media/${bucket}/${key}`;
+      return reply.code(200).send({
+        url: basePath,
+        signedUrl: `${basePath}?token=${encodeURIComponent(token)}`,
+        expiresInSeconds: DEFAULT_MEDIA_TOKEN_TTL_SEC,
+      });
+    },
+  );
+
   app.get('/api/v1/media/:bucket/*', async (request: FastifyRequest, reply: FastifyReply) => {
     const params = request.params as { bucket: string; '*': string };
     const { bucket } = params;

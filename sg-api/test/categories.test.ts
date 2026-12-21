@@ -6,10 +6,7 @@ import { parseEnv } from '../src/config/env.js';
 import type { Database } from '../src/db/index.js';
 import { categories, instanceSettings } from '../src/db/schema/index.js';
 import { registerCategoryRoutes } from '../src/modules/categories/categories.routes.js';
-import {
-  buildLicenseKeyHint,
-  registerInstanceRoutes,
-} from '../src/modules/instance/instance.routes.js';
+import { registerInstanceRoutes } from '../src/modules/instance/instance.routes.js';
 
 interface CategoryRecord {
   id: string;
@@ -164,7 +161,7 @@ function createMockAuth(): AuthInstance {
 }
 
 describe('Instance info, settings & Categories CRUD routes', () => {
-  it('GET /api/v1/instance/info exposes safe metadata and masked licenseKeyHint without secrets', async () => {
+  it('GET /api/v1/instance/info exposes safe metadata without secrets', async () => {
     const { db } = createMockDb();
     const env = parseEnv({
       NODE_ENV: 'development',
@@ -173,7 +170,6 @@ describe('Instance info, settings & Categories CRUD routes', () => {
       CORS_ORIGINS: 'http://localhost:8080',
       GOOGLE_CLIENT_ID: 'g-id',
       GOOGLE_CLIENT_SECRET: 'g-secret',
-      SG_LICENSE_KEY: 'sg_lic_secret_token_9876543210',
     });
 
     const app = Fastify();
@@ -188,18 +184,16 @@ describe('Instance info, settings & Categories CRUD routes', () => {
       logoUrl: null,
       defaultLocale: 'pt-BR',
       allowPublicSignup: false,
+      certificateSignerName: null,
+      certificateSignerRole: null,
+      certificateFooterText: null,
       authProviders: { emailPassword: true, google: true, microsoft: false },
-      licenseConfigured: true,
-      licenseKeyHint: 'sg_lic_s...3210',
       uploadLimits: {
         maxImageMb: 10,
         maxVideoMb: 150,
         maxDocumentMb: 25,
       },
     });
-    expect(JSON.stringify(body)).not.toContain('sg_lic_secret_token_9876543210');
-    expect(buildLicenseKeyHint(undefined)).toBeNull();
-    expect(buildLicenseKeyHint('short')).toBe('****');
   });
 
   it('PATCH /api/v1/instance/settings requires admin role and updates settings', async () => {

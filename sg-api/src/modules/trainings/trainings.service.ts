@@ -22,13 +22,18 @@ import type { Database } from '../../db/index.js';
 import {
   categories,
   stepAttachments,
+  trainingAssignments,
   trainingCategories,
+  trainingGroupPermissions,
   trainingPermissions,
+  trainingProgress,
   trainingReviews,
   trainings,
   trainingSteps,
   user,
+  userGroups,
   type PermissionLevel,
+  type TrainingLevel,
   type TrainingStatus,
   type UserRole,
 } from '../../db/schema/index.js';
@@ -50,12 +55,22 @@ export interface TrainingRecord {
   status: TrainingStatus;
   isPublic: boolean;
   allowComments?: boolean;
+  certificateEnabled?: boolean;
+  certificateTemplateId?: string | null;
+  estimatedMinutes?: number | null;
+  level?: TrainingLevel;
+  tags?: string[];
+  version?: number;
+  validityDays?: number | null;
+  requireAcknowledgement?: boolean;
   ratingAverage?: number;
   ratingCount?: number;
   createdBy: string;
   creatorName: string | null;
   categories: TrainingCategorySummary[];
   stepCount: number;
+  completedSteps?: number;
+  userProgress?: number;
   permissionLevel: PermissionLevel | null;
   createdAt: Date;
   updatedAt: Date;
@@ -68,6 +83,7 @@ export interface ListTrainingsInput {
   pageSize: number;
   search?: string;
   status?: TrainingStatus;
+  level?: TrainingLevel;
   categoryId?: string;
   isPublic?: boolean;
 }
@@ -91,6 +107,13 @@ export interface CreateTrainingInput {
   status?: TrainingStatus;
   isPublic?: boolean;
   allowComments?: boolean;
+  certificateEnabled?: boolean;
+  certificateTemplateId?: string | null;
+  estimatedMinutes?: number | null;
+  level?: TrainingLevel;
+  tags?: string[];
+  validityDays?: number | null;
+  requireAcknowledgement?: boolean;
   categoryIds?: string[];
 }
 
@@ -104,6 +127,13 @@ export interface UpdateTrainingInput {
   status?: TrainingStatus;
   isPublic?: boolean;
   allowComments?: boolean;
+  certificateEnabled?: boolean;
+  certificateTemplateId?: string | null;
+  estimatedMinutes?: number | null;
+  level?: TrainingLevel;
+  tags?: string[];
+  validityDays?: number | null;
+  requireAcknowledgement?: boolean;
   categoryIds?: string[];
 }
 
@@ -141,6 +171,13 @@ export interface TrainingsRepository {
     status: TrainingStatus;
     isPublic: boolean;
     allowComments?: boolean;
+    certificateEnabled?: boolean;
+    certificateTemplateId?: string | null;
+    estimatedMinutes?: number | null;
+    level?: TrainingLevel;
+    tags?: string[];
+    validityDays?: number | null;
+    requireAcknowledgement?: boolean;
     createdBy: string;
     categoryIds: readonly string[];
   }): Promise<TrainingRecord>;
@@ -154,6 +191,13 @@ export interface TrainingsRepository {
       status: TrainingStatus;
       isPublic: boolean;
       allowComments: boolean;
+      certificateEnabled: boolean;
+      certificateTemplateId: string | null;
+      estimatedMinutes: number | null;
+      level: TrainingLevel;
+      tags: string[];
+      validityDays: number | null;
+      requireAcknowledgement: boolean;
     }>,
     categoryIds?: readonly string[],
   ): Promise<TrainingRecord | null>;
@@ -288,22 +332,75 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
     const map = new Map<string, PermissionLevel>();
     if (trainingIds.length === 0) return map;
 
-    const rows = await db
-      .select({
-        trainingId: trainingPermissions.trainingId,
-        permission: trainingPermissions.permission,
-      })
-      .from(trainingPermissions)
-      .where(
-        and(
-          inArray(trainingPermissions.trainingId, [...trainingIds]),
-          eq(trainingPermissions.userId, actorId),
-        ),
-      );
+    const rank: Record<PermissionLevel, number> = { viewer: 1, editor: 2, owner: 3 };
+    const mergePerm = (trainingId: string, perm: PermissionLevel) => {
+      const current = map.get(trainingId);
+      if (!current || rank[perm] > rank[current]) {
+        map.set(trainingId, perm);
+      }
+    };
 
-    for (const row of rows) {
-      map.set(row.trainingId, row.permission);
-    }
+    const userGroupRows = await db
+      .select({ groupId: userGroups.groupId })
+      .from(userGroups)
+      .where(eq(userGroups.userId, actorId));
+    const actorGroupIds = userGroupRows.map((g) => g.groupId);
+
+    const [directRows, groupPermRows, directAssignments, groupAssignments] = await Promise.all([
+      db
+        .select({
+          trainingId: trainingPermissions.trainingId,
+          permission: trainingPermissions.permission,
+        })
+        .from(trainingPermissions)
+        .where(
+          and(
+            inArray(trainingPermissions.trainingId, [...trainingIds]),
+            eq(trainingPermissions.userId, actorId),
+          ),
+        ),
+      actorGroupIds.length > 0
+        ? db
+            .select({
+              trainingId: trainingGroupPermissions.trainingId,
+              permission: trainingGroupPermissions.permission,
+            })
+            .from(trainingGroupPermissions)
+            .where(
+              and(
+                inArray(trainingGroupPermissions.trainingId, [...trainingIds]),
+                inArray(trainingGroupPermissions.groupId, actorGroupIds),
+              ),
+            )
+        : Promise.resolve([]),
+      db
+        .select({ trainingId: trainingAssignments.trainingId })
+        .from(trainingAssignments)
+        .where(
+          and(
+            inArray(trainingAssignments.trainingId, [...trainingIds]),
+            eq(trainingAssignments.targetType, 'user'),
+            eq(trainingAssignments.targetUserId, actorId),
+          ),
+        ),
+      actorGroupIds.length > 0
+        ? db
+            .select({ trainingId: trainingAssignments.trainingId })
+            .from(trainingAssignments)
+            .where(
+              and(
+                inArray(trainingAssignments.trainingId, [...trainingIds]),
+                eq(trainingAssignments.targetType, 'group'),
+                inArray(trainingAssignments.targetGroupId, actorGroupIds),
+              ),
+            )
+        : Promise.resolve([]),
+    ]);
+
+    for (const row of directRows) mergePerm(row.trainingId, row.permission);
+    for (const row of groupPermRows) mergePerm(row.trainingId, row.permission);
+    for (const row of directAssignments) mergePerm(row.trainingId, 'viewer');
+    for (const row of groupAssignments) mergePerm(row.trainingId, 'viewer');
 
     return map;
   }
@@ -336,35 +433,117 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
     return map;
   }
 
+  async function loadCompletedStepsByTrainingIds(
+    trainingIds: readonly string[],
+    actorId: string,
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (trainingIds.length === 0) return map;
+
+    const rows = await db
+      .select({
+        trainingId: trainingProgress.trainingId,
+        completedCount: count(),
+      })
+      .from(trainingProgress)
+      .where(
+        and(
+          inArray(trainingProgress.trainingId, [...trainingIds]),
+          eq(trainingProgress.userId, actorId),
+          eq(trainingProgress.completed, true),
+        ),
+      )
+      .groupBy(trainingProgress.trainingId);
+
+    for (const row of rows) {
+      map.set(row.trainingId, Number(row.completedCount ?? 0));
+    }
+
+    return map;
+  }
+
   return {
     async listTrainings(input: ListTrainingsInput): Promise<ListTrainingsResult> {
       const conditions: SQL[] = [];
 
       if (input.actorRole !== 'admin') {
-        const hasEditPermission = exists(
-          db
-            .select({ id: trainingPermissions.id })
-            .from(trainingPermissions)
-            .where(
-              and(
-                eq(trainingPermissions.trainingId, trainings.id),
-                eq(trainingPermissions.userId, input.actorId),
-                inArray(trainingPermissions.permission, ['owner', 'editor']),
+        const actorGroupSubquery = db
+          .select({ groupId: userGroups.groupId })
+          .from(userGroups)
+          .where(eq(userGroups.userId, input.actorId));
+
+        const hasEditPermission = or(
+          exists(
+            db
+              .select({ id: trainingPermissions.id })
+              .from(trainingPermissions)
+              .where(
+                and(
+                  eq(trainingPermissions.trainingId, trainings.id),
+                  eq(trainingPermissions.userId, input.actorId),
+                  inArray(trainingPermissions.permission, ['owner', 'editor']),
+                ),
               ),
-            ),
+          ),
+          exists(
+            db
+              .select({ id: trainingGroupPermissions.id })
+              .from(trainingGroupPermissions)
+              .where(
+                and(
+                  eq(trainingGroupPermissions.trainingId, trainings.id),
+                  inArray(trainingGroupPermissions.groupId, actorGroupSubquery),
+                  inArray(trainingGroupPermissions.permission, ['owner', 'editor']),
+                ),
+              ),
+          ),
         );
 
-        const hasViewerPermission = exists(
-          db
-            .select({ id: trainingPermissions.id })
-            .from(trainingPermissions)
-            .where(
-              and(
-                eq(trainingPermissions.trainingId, trainings.id),
-                eq(trainingPermissions.userId, input.actorId),
-                eq(trainingPermissions.permission, 'viewer'),
+        const hasViewerPermission = or(
+          exists(
+            db
+              .select({ id: trainingPermissions.id })
+              .from(trainingPermissions)
+              .where(
+                and(
+                  eq(trainingPermissions.trainingId, trainings.id),
+                  eq(trainingPermissions.userId, input.actorId),
+                  eq(trainingPermissions.permission, 'viewer'),
+                ),
               ),
-            ),
+          ),
+          exists(
+            db
+              .select({ id: trainingGroupPermissions.id })
+              .from(trainingGroupPermissions)
+              .where(
+                and(
+                  eq(trainingGroupPermissions.trainingId, trainings.id),
+                  inArray(trainingGroupPermissions.groupId, actorGroupSubquery),
+                  eq(trainingGroupPermissions.permission, 'viewer'),
+                ),
+              ),
+          ),
+          exists(
+            db
+              .select({ id: trainingAssignments.id })
+              .from(trainingAssignments)
+              .where(
+                and(
+                  eq(trainingAssignments.trainingId, trainings.id),
+                  or(
+                    and(
+                      eq(trainingAssignments.targetType, 'user'),
+                      eq(trainingAssignments.targetUserId, input.actorId),
+                    ),
+                    and(
+                      eq(trainingAssignments.targetType, 'group'),
+                      inArray(trainingAssignments.targetGroupId, actorGroupSubquery),
+                    ),
+                  ),
+                ),
+              ),
+          ),
         );
 
         const isPublishedPublic = and(
@@ -390,6 +569,10 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
 
       if (input.status !== undefined) {
         conditions.push(eq(trainings.status, input.status));
+      }
+
+      if (input.level !== undefined) {
+        conditions.push(eq(trainings.level, input.level));
       }
 
       if (input.isPublic !== undefined) {
@@ -446,6 +629,14 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           status: trainings.status,
           isPublic: trainings.isPublic,
           allowComments: trainings.allowComments,
+          certificateEnabled: trainings.certificateEnabled,
+          certificateTemplateId: trainings.certificateTemplateId,
+          estimatedMinutes: trainings.estimatedMinutes,
+          level: trainings.level,
+          tags: trainings.tags,
+          version: trainings.version,
+          validityDays: trainings.validityDays,
+          requireAcknowledgement: trainings.requireAcknowledgement,
           createdBy: trainings.createdBy,
           creatorName: user.name,
           createdAt: trainings.createdAt,
@@ -459,15 +650,21 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
         .offset(offset);
 
       const ids = rows.map((row) => row.id);
-      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap] = await Promise.all([
-        loadCategoriesByTrainingIds(ids),
-        loadStepCountsByTrainingIds(ids),
-        loadPermissionsByTrainingIds(ids, input.actorId),
-        loadRatingsByTrainingIds(ids),
-      ]);
+      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap, completedMap] =
+        await Promise.all([
+          loadCategoriesByTrainingIds(ids),
+          loadStepCountsByTrainingIds(ids),
+          loadPermissionsByTrainingIds(ids, input.actorId),
+          loadRatingsByTrainingIds(ids),
+          loadCompletedStepsByTrainingIds(ids, input.actorId),
+        ]);
 
       const items: TrainingRecord[] = rows.map((row) => {
         const ratingStats = ratingsMap.get(row.id);
+        const totalSteps = stepCountsMap.get(row.id) ?? 0;
+        const completedSteps = Math.min(totalSteps, completedMap.get(row.id) ?? 0);
+        const userProgress =
+          totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
         return {
           id: row.id,
           title: row.title,
@@ -476,12 +673,22 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           status: row.status,
           isPublic: row.isPublic,
           allowComments: row.allowComments,
+          certificateEnabled: row.certificateEnabled,
+          certificateTemplateId: row.certificateTemplateId,
+          estimatedMinutes: row.estimatedMinutes,
+          level: row.level,
+          tags: row.tags,
+          version: row.version,
+          validityDays: row.validityDays,
+          requireAcknowledgement: row.requireAcknowledgement,
           ratingAverage: ratingStats?.average ?? 0,
           ratingCount: ratingStats?.count ?? 0,
           createdBy: row.createdBy,
           creatorName: row.creatorName ?? null,
           categories: categoriesMap.get(row.id) ?? [],
-          stepCount: stepCountsMap.get(row.id) ?? 0,
+          stepCount: totalSteps,
+          completedSteps,
+          userProgress,
           permissionLevel: permissionsMap.get(row.id) ?? null,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
@@ -509,6 +716,14 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
           status: trainings.status,
           isPublic: trainings.isPublic,
           allowComments: trainings.allowComments,
+          certificateEnabled: trainings.certificateEnabled,
+          certificateTemplateId: trainings.certificateTemplateId,
+          estimatedMinutes: trainings.estimatedMinutes,
+          level: trainings.level,
+          tags: trainings.tags,
+          version: trainings.version,
+          validityDays: trainings.validityDays,
+          requireAcknowledgement: trainings.requireAcknowledgement,
           createdBy: trainings.createdBy,
           creatorName: user.name,
           createdAt: trainings.createdAt,
@@ -522,14 +737,20 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
       const row = rows[0];
       if (!row) return null;
 
-      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap] = await Promise.all([
-        loadCategoriesByTrainingIds([row.id]),
-        loadStepCountsByTrainingIds([row.id]),
-        loadPermissionsByTrainingIds([row.id], actorId),
-        loadRatingsByTrainingIds([row.id]),
-      ]);
+      const [categoriesMap, stepCountsMap, permissionsMap, ratingsMap, completedMap] =
+        await Promise.all([
+          loadCategoriesByTrainingIds([row.id]),
+          loadStepCountsByTrainingIds([row.id]),
+          loadPermissionsByTrainingIds([row.id], actorId),
+          loadRatingsByTrainingIds([row.id]),
+          loadCompletedStepsByTrainingIds([row.id], actorId),
+        ]);
 
       const ratingStats = ratingsMap.get(row.id);
+      const totalSteps = stepCountsMap.get(row.id) ?? 0;
+      const completedSteps = Math.min(totalSteps, completedMap.get(row.id) ?? 0);
+      const userProgress =
+        totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
 
       return {
         id: row.id,
@@ -539,12 +760,22 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
         status: row.status,
         isPublic: row.isPublic,
         allowComments: row.allowComments,
+        certificateEnabled: row.certificateEnabled,
+        certificateTemplateId: row.certificateTemplateId,
+        estimatedMinutes: row.estimatedMinutes,
+        level: row.level,
+        tags: row.tags,
+        version: row.version,
+        validityDays: row.validityDays,
+        requireAcknowledgement: row.requireAcknowledgement,
         ratingAverage: ratingStats?.average ?? 0,
         ratingCount: ratingStats?.count ?? 0,
         createdBy: row.createdBy,
         creatorName: row.creatorName ?? null,
         categories: categoriesMap.get(row.id) ?? [],
-        stepCount: stepCountsMap.get(row.id) ?? 0,
+        stepCount: totalSteps,
+        completedSteps,
+        userProgress,
         permissionLevel: permissionsMap.get(row.id) ?? null,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -570,16 +801,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
       const row = rows[0];
       if (!row) return null;
 
-      const permRows = await db
-        .select({ permission: trainingPermissions.permission })
-        .from(trainingPermissions)
-        .where(
-          and(
-            eq(trainingPermissions.trainingId, trainingId),
-            eq(trainingPermissions.userId, actorId),
-          ),
-        )
-        .limit(1);
+      const permMap = await loadPermissionsByTrainingIds([row.id], actorId);
 
       return {
         id: row.id,
@@ -587,7 +809,7 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
         status: row.status,
         isPublic: row.isPublic,
         coverUrl: row.coverUrl,
-        permissionLevel: permRows[0]?.permission ?? null,
+        permissionLevel: permMap.get(row.id) ?? null,
       };
     },
 
@@ -646,6 +868,13 @@ export function createDrizzleTrainingsRepository(db: Database): TrainingsReposit
             status: input.status,
             isPublic: input.isPublic,
             allowComments: input.allowComments ?? true,
+            certificateEnabled: input.certificateEnabled ?? true,
+            certificateTemplateId: input.certificateTemplateId ?? null,
+            estimatedMinutes: input.estimatedMinutes ?? null,
+            level: input.level ?? 'beginner',
+            tags: input.tags ?? [],
+            validityDays: input.validityDays ?? null,
+            requireAcknowledgement: input.requireAcknowledgement ?? false,
             createdBy: input.createdBy,
           })
           .returning({ id: trainings.id });
@@ -848,6 +1077,13 @@ export class TrainingsService {
       status: input.status ?? 'draft',
       isPublic: input.isPublic ?? true,
       allowComments: input.allowComments ?? true,
+      certificateEnabled: input.certificateEnabled ?? true,
+      certificateTemplateId: input.certificateTemplateId ?? null,
+      estimatedMinutes: input.estimatedMinutes ?? null,
+      level: input.level ?? 'beginner',
+      tags: input.tags ?? [],
+      validityDays: input.validityDays ?? null,
+      requireAcknowledgement: input.requireAcknowledgement ?? false,
       createdBy: input.actorId,
       categoryIds,
     });
@@ -894,6 +1130,13 @@ export class TrainingsService {
       status: TrainingStatus;
       isPublic: boolean;
       allowComments: boolean;
+      certificateEnabled: boolean;
+      certificateTemplateId: string | null;
+      estimatedMinutes: number | null;
+      level: TrainingLevel;
+      tags: string[];
+      validityDays: number | null;
+      requireAcknowledgement: boolean;
     }> = {};
 
     if (input.title !== undefined) patch.title = input.title;
@@ -919,6 +1162,21 @@ export class TrainingsService {
     if (input.status !== undefined) patch.status = input.status;
     if (input.isPublic !== undefined) patch.isPublic = input.isPublic;
     if (input.allowComments !== undefined) patch.allowComments = input.allowComments;
+    if (input.certificateEnabled !== undefined) {
+      patch.certificateEnabled = input.certificateEnabled;
+    }
+    if (input.certificateTemplateId !== undefined) {
+      patch.certificateTemplateId = input.certificateTemplateId;
+    }
+    if (input.estimatedMinutes !== undefined) {
+      patch.estimatedMinutes = input.estimatedMinutes;
+    }
+    if (input.level !== undefined) patch.level = input.level;
+    if (input.tags !== undefined) patch.tags = input.tags;
+    if (input.validityDays !== undefined) patch.validityDays = input.validityDays;
+    if (input.requireAcknowledgement !== undefined) {
+      patch.requireAcknowledgement = input.requireAcknowledgement;
+    }
 
     const updated = await this.repo.updateTraining(
       input.trainingId,
@@ -928,6 +1186,20 @@ export class TrainingsService {
     );
     if (!updated) {
       throw new TrainingServiceError(404, 'TRAINING_NOT_FOUND', 'Training not found');
+    }
+
+    if (patch.coverUrl !== undefined && snapshot.coverUrl && snapshot.coverUrl !== patch.coverUrl) {
+      const oldCoverKey = extractTrainingCoverStorageKey(snapshot.coverUrl);
+      if (oldCoverKey) {
+        const stillReferenced = this.repo.isCoverKeyReferenced
+          ? await this.repo.isCoverKeyReferenced(oldCoverKey)
+          : false;
+        if (!stillReferenced) {
+          await Promise.allSettled([
+            this.storage.deleteObject('training-covers', oldCoverKey),
+          ]);
+        }
+      }
     }
 
     return updated;

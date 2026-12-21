@@ -24,6 +24,13 @@ export function canManageInstance(role: UserRole): boolean {
 }
 
 /**
+ * Administrators and managers can manage team groups, assignments, and quiz reviews.
+ */
+export function canManageTeam(role: UserRole): boolean {
+  return role === 'admin' || role === 'manager';
+}
+
+/**
  * Administrators and creators can create new trainings and manage categories.
  */
 export function canCreateTraining(role: UserRole): boolean {

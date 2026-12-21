@@ -1,6 +1,8 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { bearer } from 'better-auth/plugins';
+import { eq } from 'drizzle-orm';
 import type { AppEnv } from '../config/env.js';
 import type { Database } from '../db/index.js';
 import * as schema from '../db/schema/index.js';
@@ -97,7 +99,8 @@ export function createAuth(db: Database, env: AppEnv) {
       enabled: env.AUTH_ALLOW_EMAIL_PASSWORD,
       minPasswordLength: 8,
       maxPasswordLength: 128,
-      disableSignUp: !env.AUTH_ALLOW_PUBLIC_SIGNUP,
+      // Signup gating is enforced dynamically per-request via instance_settings.allow_public_signup
+      disableSignUp: false,
     },
     socialProviders,
     account: {
@@ -105,6 +108,27 @@ export function createAuth(db: Database, env: AppEnv) {
         enabled: true,
         trustedProviders: ['google', 'microsoft'],
         allowDifferentEmails: false,
+      },
+    },
+    databaseHooks: {
+      account: {
+        create: {
+          before: async (acc) => {
+            if (acc.providerId !== 'credential' && acc.userId) {
+              const [u] = await db
+                .select({ allowOauth: schema.user.allowOauth })
+                .from(schema.user)
+                .where(eq(schema.user.id, acc.userId))
+                .limit(1);
+              if (u && u.allowOauth === false) {
+                throw new APIError('FORBIDDEN', {
+                  message: 'OAUTH_DISABLED_FOR_USER',
+                });
+              }
+            }
+            return { data: acc };
+          },
+        },
       },
     },
     user: {
@@ -116,6 +140,12 @@ export function createAuth(db: Database, env: AppEnv) {
           input: false,
         },
         isActive: {
+          type: 'boolean',
+          required: false,
+          defaultValue: true,
+          input: false,
+        },
+        allowOauth: {
           type: 'boolean',
           required: false,
           defaultValue: true,
@@ -133,8 +163,7 @@ export function createAuth(db: Database, env: AppEnv) {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24,
       cookieCache: {
-        enabled: true,
-        maxAge: 60 * 5,
+        enabled: false,
       },
     },
     advanced: {

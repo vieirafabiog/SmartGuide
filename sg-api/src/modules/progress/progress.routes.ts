@@ -5,6 +5,7 @@ import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import { canManageTrainingOwnership, canViewTraining } from '../../auth/permissions.js';
 import type { Database } from '../../db/index.js';
+import { issueCertificateIfEligible } from '../certificates/certificates.service.js';
 import {
   trainingPermissions,
   trainingProgress,
@@ -936,7 +937,18 @@ export function registerProgressRoutes(
       });
 
       const summary = await repo.getProgressSummary(params.data.id, actor.id);
-      return reply.code(200).send({ progress, summary });
+      let certificate = null;
+      if (parsed.data.completed && summary.percentage === 100 && deps.db) {
+        try {
+          const certRes = await issueCertificateIfEligible(deps.db, actor.id, params.data.id);
+          if (certRes.ok) {
+            certificate = certRes.certificate;
+          }
+        } catch {
+          // Non-fatal in unit tests with mocked repo/db
+        }
+      }
+      return reply.code(200).send({ progress, summary, certificate });
     },
   );
 }

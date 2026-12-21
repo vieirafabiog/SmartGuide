@@ -94,6 +94,11 @@ describe('Postgres pool health & advisory-lock migration runner', () => {
       '0000_init_schema',
       '0001_enable_pg_trgm_search',
       '0002_add_comments_reviews_and_documents',
+      '0003_lms_phase2_core',
+      '0004_lms_pillars_c_f_g_h',
+      '0005_user_allow_oauth',
+      '0006_multi_quiz_version_workflow',
+      '0007_certificates_vapid_enterprise',
     ]);
 
     const commentsSql = readFileSync(

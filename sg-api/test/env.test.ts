@@ -132,34 +132,6 @@ describe('sg-api env loader & Zod validation', () => {
     ).toThrow(/MICROSOFT_CLIENT_ID/);
   });
 
-  it('validates optional SG_CLOUD_RELAY_URL + SG_LICENSE_KEY pairing and TLS in production', () => {
-    expect(() =>
-      parseEnv({
-        ...validBaseEnv(),
-        SG_CLOUD_RELAY_URL: 'wss://relay.example.com',
-      }),
-    ).toThrow(/SG_LICENSE_KEY/);
-
-    expect(() =>
-      parseEnv({
-        ...validBaseEnv(),
-        NODE_ENV: 'production',
-        BETTER_AUTH_SECRET: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6',
-        SG_LICENSE_KEY: 'sg_lic_123',
-        SG_CLOUD_RELAY_URL: 'ws://insecure-relay.example.com',
-      }),
-    ).toThrow(/TLS/);
-
-    const validRelayEnv = parseEnv({
-      ...validBaseEnv(),
-      NODE_ENV: 'production',
-      BETTER_AUTH_SECRET: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6',
-      SG_LICENSE_KEY: 'sg_lic_123',
-      SG_CLOUD_RELAY_URL: 'wss://relay.example.com',
-    });
-    expect(validRelayEnv.SG_CLOUD_RELAY_URL).toBe('wss://relay.example.com');
-  });
-
   it('loads ../.env for local dev while respecting already-set process env vars', () => {
     const parentDir = mkdtempSync(join(tmpdir(), 'sg-env-test-'));
     tempDirs.push(parentDir);

@@ -2,6 +2,7 @@ import sanitizeHtml from 'sanitize-html';
 
 export const ALLOWED_RICH_TEXT_TAGS: readonly string[] = [
   'p',
+  'div',
   'br',
   'b',
   'strong',
@@ -11,11 +12,14 @@ export const ALLOWED_RICH_TEXT_TAGS: readonly string[] = [
   's',
   'strike',
   'del',
+  'sub',
+  'sup',
   'span',
   'mark',
   'h1',
   'h2',
   'h3',
+  'h4',
   'ul',
   'ol',
   'li',
@@ -35,10 +39,16 @@ export const ALLOWED_RICH_TEXT_TAGS: readonly string[] = [
 const SAFE_COLOR_PATTERNS = [
   /^#[0-9a-fA-F]{3,6}$/,
   /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/,
+  /^rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(0|1|0?\.\d+)\s*\)$/,
 ];
 
 const SAFE_ALIGN_PATTERNS = [/^(left|center|right|justify)$/];
-const SAFE_PADDING_PATTERNS = [/^\d{1,3}px$/];
+const SAFE_LENGTH_PATTERNS = [/^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/];
+const SAFE_FONT_SIZE_PATTERNS = [/^([89]|[1-6]\d)(\.\d+)?(px|pt)$/];
+const SAFE_LINE_HEIGHT_PATTERNS = [/^(1(\.\d{1,2})?|2(\.\d{1,2})?|\d{2}px)$/];
+const SAFE_FONT_FAMILY_PATTERNS = [
+  /^[a-zA-Z0-9\s,"'-]{2,80}$/,
+];
 
 function isSafeLinkHref(href: string): boolean {
   const trimmed = href.trim();
@@ -47,52 +57,81 @@ function isSafeLinkHref(href: string): boolean {
   return false;
 }
 
-function mapFontSizeToPx(size: string): string | undefined {
-  switch (size) {
-    case '1':
-    case '2':
-      return '#1E293B';
-    default:
-      return undefined;
-  }
+function mapFontSizeTag(size: string): string | undefined {
+  const map: Record<string, string> = {
+    '1': '11px',
+    '2': '13px',
+    '3': '15px',
+    '4': '18px',
+    '5': '22px',
+    '6': '28px',
+    '7': '36px',
+  };
+  return map[size];
 }
 
 const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: [...ALLOWED_RICH_TEXT_TAGS],
   allowedAttributes: {
     a: ['href', 'target', 'rel', 'data-step-id'],
+    div: ['style', 'data-callout', 'data-video-embed'],
     p: ['style'],
     h1: ['style'],
     h2: ['style'],
     h3: ['style'],
+    h4: ['style'],
     span: ['style'],
     mark: ['style'],
-    li: ['style'],
-    td: ['style'],
-    th: ['style'],
+    ul: ['style', 'data-checklist'],
+    ol: ['style'],
+    li: ['style', 'data-checked'],
+    td: ['style', 'colspan', 'rowspan'],
+    th: ['style', 'colspan', 'rowspan'],
     blockquote: ['style'],
+    table: ['style'],
   },
   allowedStyles: {
     '*': {
       color: SAFE_COLOR_PATTERNS,
       'background-color': SAFE_COLOR_PATTERNS,
       'text-align': SAFE_ALIGN_PATTERNS,
-      'padding-left': SAFE_PADDING_PATTERNS,
+      'padding-left': SAFE_LENGTH_PATTERNS,
+      'font-size': SAFE_FONT_SIZE_PATTERNS,
+      'font-family': SAFE_FONT_FAMILY_PATTERNS,
+      'line-height': SAFE_LINE_HEIGHT_PATTERNS,
+      'border-left-color': SAFE_COLOR_PATTERNS,
     },
   },
   allowedSchemes: ['http', 'https'],
   allowProtocolRelative: false,
   disallowedTagsMode: 'discard',
   transformTags: {
-    div: 'p',
+    div: (_tagName, attribs): sanitizeHtml.Tag => {
+      if (attribs['data-callout'] || attribs['data-video-embed']) {
+        const next: Record<string, string> = {};
+        if (attribs['data-callout'] && /^(info|warning|success|danger)$/.test(attribs['data-callout'])) {
+          next['data-callout'] = attribs['data-callout'];
+        }
+        if (attribs['data-video-embed'] && /^https?:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com)\//i.test(attribs['data-video-embed'])) {
+          next['data-video-embed'] = attribs['data-video-embed'];
+        }
+        if (attribs.style) next.style = attribs.style;
+        return { tagName: 'div', attribs: next };
+      }
+      return { tagName: 'p', attribs: attribs.style ? { style: attribs.style } : {} };
+    },
     font: (_tagName, attribs): sanitizeHtml.Tag => {
       const resultAttribs: Record<string, string> = {};
       const styleParts: string[] = [];
       if (attribs.color && SAFE_COLOR_PATTERNS.some((re) => re.test(attribs.color!))) {
         styleParts.push(`color:${attribs.color}`);
-      } else if (attribs.size) {
-        const mapped = mapFontSizeToPx(attribs.size);
-        if (mapped) styleParts.push(`color:${mapped}`);
+      }
+      if (attribs.size) {
+        const mapped = mapFontSizeTag(attribs.size);
+        if (mapped) styleParts.push(`font-size:${mapped}`);
+      }
+      if (attribs.face && SAFE_FONT_FAMILY_PATTERNS.some((re) => re.test(attribs.face!))) {
+        styleParts.push(`font-family:${attribs.face}`);
       }
       if (styleParts.length > 0) {
         resultAttribs.style = styleParts.join(';');
@@ -132,7 +171,7 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 
 /**
  * Sanitizes rich-text HTML against stored XSS using a strict tag allowlist,
- * safe color/alignment styles, and safe http(s) or internal `#step-<id>` links.
+ * safe typography/color/alignment styles, callouts, checklists, and safe links.
  */
 export function sanitizeRichTextHtml(dirtyHtml: string): string {
   if (!dirtyHtml) return '';

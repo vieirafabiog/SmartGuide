@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, count, eq, ilike } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
@@ -52,13 +52,45 @@ export function registerCategoryRoutes(
   app.get(
     '/api/v1/categories',
     { preHandler: [guards.requireAuth] },
-    async (_request: FastifyRequest, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const q = request.query as { search?: string; page?: string; pageSize?: string };
+      const search = q.search?.trim();
+      const hasPagination = q.page !== undefined || q.pageSize !== undefined;
+      const page = Math.max(1, Number(q.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(q.pageSize) || 50));
+      const whereClause = search ? ilike(categories.name, `%${search}%`) : undefined;
+
+      if (!hasPagination && !search) {
+        const rows = await deps.db.select().from(categories).orderBy(asc(categories.name));
+        return reply.code(200).send({
+          categories: rows,
+          pagination: { page: 1, pageSize: rows.length || 50, total: rows.length, totalPages: 1 },
+        });
+      }
+
+      const [totalRow] = await deps.db
+        .select({ total: count() })
+        .from(categories)
+        .where(whereClause);
+      const total = Number(totalRow?.total ?? 0);
+
       const rows = await deps.db
         .select()
         .from(categories)
-        .orderBy(asc(categories.name));
+        .where(whereClause)
+        .orderBy(asc(categories.name))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
 
-      return reply.code(200).send({ categories: rows });
+      return reply.code(200).send({
+        categories: rows,
+        pagination: {
+          page,
+          pageSize,
+          total,
+          totalPages: total === 0 ? 0 : Math.ceil(total / pageSize),
+        },
+      });
     },
   );
 

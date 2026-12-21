@@ -66,10 +66,15 @@ const rawEnvSchema = z
     ),
     APP_DEFAULT_LOCALE: z.enum(['pt-BR', 'en', 'es']).default('pt-BR'),
 
-    API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).optional()),
+    API_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).optional()),
     WEB_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+    WEB_DIST_DIR: optionalString,
     API_PUBLIC_URL: httpUrlWithDefault('http://localhost:3000'),
     WEB_PUBLIC_URL: httpUrlWithDefault('http://localhost:8080'),
+    VAPID_PUBLIC_KEY: optionalString,
+    VAPID_PRIVATE_KEY: optionalString,
+    VAPID_SUBJECT: optionalString,
     CORS_ORIGINS: z.preprocess(
       (v) => emptyToUndefined(v) ?? 'http://localhost:8080',
       z.string().transform((raw) =>
@@ -155,23 +160,6 @@ const rawEnvSchema = z
       (v) => emptyToUndefined(v) ?? 'Administrator',
       z.string().min(1).max(120),
     ),
-
-    SG_LICENSE_KEY: optionalString,
-    SG_CLOUD_RELAY_URL: z.preprocess(
-      emptyToUndefined,
-      z
-        .string()
-        .url()
-        .refine(
-          (u) =>
-            u.startsWith('wss://') ||
-            u.startsWith('ws://') ||
-            u.startsWith('https://') ||
-            u.startsWith('http://'),
-          'SG_CLOUD_RELAY_URL must use wss://, ws://, https://, or http://',
-        )
-        .optional(),
-    ),
   })
   .superRefine((data, ctx) => {
     if (data.CORS_ORIGINS.length === 0) {
@@ -220,18 +208,6 @@ const rawEnvSchema = z
           path: ['SEED_ADMIN_PASSWORD'],
           message:
             'SEED_ADMIN_PASSWORD must be at least 8 characters and not a placeholder in production',
-        });
-      }
-
-      if (
-        data.SG_CLOUD_RELAY_URL &&
-        (data.SG_CLOUD_RELAY_URL.startsWith('ws://') ||
-          data.SG_CLOUD_RELAY_URL.startsWith('http://'))
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['SG_CLOUD_RELAY_URL'],
-          message: 'SG_CLOUD_RELAY_URL must use TLS (wss:// or https://) in production',
         });
       }
     }
@@ -302,17 +278,10 @@ const rawEnvSchema = z
         });
       }
     }
-
-    if (data.SG_CLOUD_RELAY_URL && !data.SG_LICENSE_KEY) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['SG_LICENSE_KEY'],
-        message: 'SG_LICENSE_KEY is required when SG_CLOUD_RELAY_URL is configured',
-      });
-    }
   });
 
-export type AppEnv = Omit<z.infer<typeof rawEnvSchema>, 'BETTER_AUTH_URL'> & {
+export type AppEnv = Omit<z.infer<typeof rawEnvSchema>, 'BETTER_AUTH_URL' | 'API_PORT'> & {
+  API_PORT: number;
   BETTER_AUTH_URL: string;
 };
 
@@ -328,8 +297,11 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppEnv {
     throw new Error(`Invalid environment configuration: ${details}`);
   }
 
+  const resolvedPort = parsed.data.PORT ?? parsed.data.API_PORT ?? 3000;
+
   return {
     ...parsed.data,
+    API_PORT: resolvedPort,
     BETTER_AUTH_URL: parsed.data.BETTER_AUTH_URL ?? parsed.data.API_PUBLIC_URL,
   };
 }

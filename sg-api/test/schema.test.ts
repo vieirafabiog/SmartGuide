@@ -69,7 +69,7 @@ describe('sg-api single-tenant Drizzle PostgreSQL schema', () => {
       }
     }
 
-    expect(schema.USER_ROLES).toEqual(['admin', 'creator', 'user']);
+    expect(schema.USER_ROLES).toEqual(['admin', 'manager', 'creator', 'user']);
     expect(schema.ATTACHMENT_TYPES).toEqual(['image', 'video', 'document']);
   });
 

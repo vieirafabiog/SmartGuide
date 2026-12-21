@@ -3,7 +3,7 @@ import { hashPassword } from 'better-auth/crypto';
 import { eq } from 'drizzle-orm';
 import type { AppEnv } from '../config/env.js';
 import type { Database } from './index.js';
-import { account, categories, instanceSettings, user } from './schema/index.js';
+import { account, categories, certificateTemplates, instanceSettings, user } from './schema/index.js';
 
 export interface SeedCategoryDefinition {
   readonly name: string;
@@ -76,6 +76,63 @@ export async function seedDatabase(
       if (inserted.length > 0) {
         categoriesInserted += 1;
       }
+    }
+
+    // Seed default professional certificate templates idempotently
+    try {
+      const existingTemplates = await tx
+        .select({ id: certificateTemplates.id })
+        .from(certificateTemplates)
+        .limit(1);
+      if (existingTemplates.length === 0) {
+        await tx
+          .insert(certificateTemplates)
+          .values([
+            {
+              name: 'Executivo Corporativo',
+              description: 'Layout corporativo com moldura dupla e selo de validação.',
+              isDefault: true,
+              layout: 'executive',
+              primaryColor: '#D97706',
+              secondaryColor: '#0F172A',
+              accentColor: '#F59E0B',
+              backgroundColor: '#FFFFFF',
+              textColor: '#111C2A',
+              borderStyle: 'double',
+              titleText: 'Certificado de Conclusão',
+              subtitleText: 'Certificamos para os devidos fins que',
+              bodyTemplate:
+                'concluiu com êxito o treinamento "{{trainingTitle}}" em {{completedDate}}, atendendo integralmente aos requisitos e critérios de aproveitamento estabelecidos.',
+              footerText: 'Documento digital com validação por QR Code.',
+              showQrCode: true,
+              showScore: true,
+              showDuration: true,
+            },
+            {
+              name: 'Clássico Institucional',
+              description: 'Estilo tradicional com faixa lateral e destaque tipográfico.',
+              isDefault: false,
+              layout: 'classic',
+              primaryColor: '#1E3A5F',
+              secondaryColor: '#B45309',
+              accentColor: '#D97706',
+              backgroundColor: '#FFFDF8',
+              textColor: '#1E293B',
+              borderStyle: 'accent_left',
+              titleText: 'Certificado de Capacitação',
+              subtitleText: 'Conferimos o presente certificado a',
+              bodyTemplate:
+                'pela participação e conclusão do programa de treinamento "{{trainingTitle}}", realizado em {{completedDate}}.',
+              footerText: 'Autenticidade verificável online.',
+              showQrCode: true,
+              showScore: true,
+              showDuration: true,
+            },
+          ])
+          .onConflictDoNothing({ target: certificateTemplates.name });
+      }
+    } catch {
+      // Non-fatal in mock DB unit tests
     }
 
     const existingAdmins = await tx

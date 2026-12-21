@@ -1,4 +1,8 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { AppEnv } from '../config/env.js';
+import type { Database } from '../db/index.js';
+import { instanceSettings } from '../db/schema/index.js';
 import type { AuthInstance } from './auth.js';
 
 function buildWebRequest(request: FastifyRequest): Request {
@@ -75,13 +79,41 @@ async function forwardAuthResponse(
 }
 
 /**
- * Mounts Better Auth's Web Standard fetch handler on Fastify under `/api/auth/*`.
+ * Mounts Better Auth's Web Standard fetch handler on Fastify under `/api/auth/*`,
+ * dynamically enforcing `instance_settings.allow_public_signup` on email sign-up requests.
  */
 export function registerBetterAuthRoutes(
   app: FastifyInstance,
   auth: AuthInstance,
+  options?: { db?: Database; env?: AppEnv },
 ): void {
   const handler = async (request: FastifyRequest, reply: FastifyReply) => {
+    const pathname = request.url.split('?')[0] ?? '';
+    if (request.method.toUpperCase() === 'POST' && pathname.startsWith('/api/auth/sign-up')) {
+      let allowPublicSignup = options?.env?.AUTH_ALLOW_PUBLIC_SIGNUP ?? false;
+      if (options?.db) {
+        try {
+          const rows = await options.db
+            .select({ allowPublicSignup: instanceSettings.allowPublicSignup })
+            .from(instanceSettings)
+            .where(eq(instanceSettings.id, 1))
+            .limit(1);
+          if (rows[0] !== undefined) {
+            allowPublicSignup = rows[0].allowPublicSignup;
+          }
+        } catch {
+          // Fall back to env default if settings lookup fails
+        }
+      }
+
+      if (!allowPublicSignup) {
+        return reply.code(403).send({
+          errorCode: 'SIGNUP_DISABLED',
+          message: 'Public signup is disabled for this instance',
+        });
+      }
+    }
+
     const webRequest = buildWebRequest(request);
     const response = await auth.handler(webRequest);
     await forwardAuthResponse(response, reply);

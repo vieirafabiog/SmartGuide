@@ -87,7 +87,7 @@ describe('Authenticated & Range-aware media routes', () => {
     role?: 'admin' | 'creator' | 'user' | null;
     publicMedia?: boolean;
     canAccessMedia?: (
-      user: { id: string; role: 'admin' | 'creator' | 'user' },
+      user: { id: string; role: 'admin' | 'manager' | 'creator' | 'user' },
       bucket: 'training-covers' | 'step-attachments' | 'instance-assets',
       key: string,
     ) => Promise<boolean>;

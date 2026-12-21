@@ -1,7 +1,10 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -12,18 +15,27 @@ import { registerMobileOAuthRoutes } from './auth/mobile-oauth.js';
 import type { AppEnv } from './config/env.js';
 import { checkDatabaseHealth, type Database } from './db/index.js';
 import { registerApiKeyRoutes } from './modules/api-keys/api-keys.routes.js';
+import { registerAnalyticsAndSearchRoutes } from './modules/analytics/analytics.routes.js';
+import { registerAssignmentRoutes } from './modules/assignments/assignments.routes.js';
 import { registerAttachmentRoutes } from './modules/attachments/attachments.routes.js';
 import { registerCategoryRoutes } from './modules/categories/categories.routes.js';
+import { registerCertificateRoutes } from './modules/certificates/certificates.routes.js';
 import { registerCommentRoutes } from './modules/comments/comments.routes.js';
+import { registerGroupRoutes } from './modules/groups/groups.routes.js';
 import { registerInstanceRoutes } from './modules/instance/instance.routes.js';
 import { registerExternalApiRoutes } from './modules/integrations/external-api.routes.js';
+import { registerLearningPathRoutes } from './modules/learning-paths/learning-paths.routes.js';
 import { registerMediaRoutes } from './modules/media/media.routes.js';
+import { registerNotificationAndAuthExtraRoutes } from './modules/notifications/notifications.routes.js';
+import { registerPackageAndComplianceRoutes } from './modules/packages/sg-package.routes.js';
 import { registerPermissionRoutes } from './modules/permissions/permissions.routes.js';
 import { registerProgressRoutes } from './modules/progress/progress.routes.js';
+import { registerQuizRoutes } from './modules/quizzes/quizzes.routes.js';
 import { registerReviewRoutes } from './modules/reviews/reviews.routes.js';
 import { registerStepsRoutes } from './modules/steps/steps.routes.js';
 import { registerTrainingRoutes } from './modules/trainings/trainings.routes.js';
 import { registerUsersRoutes } from './modules/users/users.routes.js';
+import { registerWebhookRoutes } from './modules/webhooks/webhooks.routes.js';
 import type { StorageConnector } from './storage/index.js';
 
 export interface RateLimitProfile {
@@ -59,15 +71,36 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
     trustProxy: true,
   });
 
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error({ err: error }, 'Unhandled API error');
+    const statusCode =
+      typeof (error as { statusCode?: unknown }).statusCode === 'number' &&
+      (error as { statusCode: number }).statusCode >= 400 &&
+      (error as { statusCode: number }).statusCode < 500
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+    if (statusCode >= 500) {
+      return reply.code(500).send({
+        errorCode: 'INTERNAL_ERROR',
+        message: 'Erro interno no servidor. Tente novamente.',
+      });
+    }
+    return reply.code(statusCode).send({
+      errorCode: 'INVALID_REQUEST',
+      message: error instanceof Error && error.message ? error.message : 'Requisição inválida',
+    });
+  });
+
   await app.register(helmet, {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "'unsafe-inline'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
-        connectSrc: ["'self'"],
-        fontSrc: ["'self'", 'data:'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        connectSrc: ["'self'", 'https:', 'wss:'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://player.vimeo.com'],
         objectSrc: ["'none'"],
         frameAncestors: ["'self'", ...env.CORS_ORIGINS],
       },
@@ -205,7 +238,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
     });
   });
 
-  registerBetterAuthRoutes(app, auth);
+  registerBetterAuthRoutes(app, auth, { db, env });
   registerMobileOAuthRoutes(app, auth, env);
   registerInstanceRoutes(app, { db, auth, env });
   registerCategoryRoutes(app, { db, auth });
@@ -219,7 +252,48 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   registerProgressRoutes(app, { db, auth });
   registerCommentRoutes(app, { db, auth });
   registerReviewRoutes(app, { db, auth });
+  registerGroupRoutes(app, { db, auth });
+  registerAssignmentRoutes(app, { db, auth });
+  registerQuizRoutes(app, { db, auth });
+  registerCertificateRoutes(app, { db, auth });
+  registerLearningPathRoutes(app, { db, auth });
+  registerNotificationAndAuthExtraRoutes(app, { db, auth });
+  registerAnalyticsAndSearchRoutes(app, { db, auth });
+  registerWebhookRoutes(app, { db, auth });
+  registerPackageAndComplianceRoutes(app, { db, auth, storage });
   registerExternalApiRoutes(app, { db });
+
+  // Serve built sg-web SPA on the exact same port when available
+  const candidateWebDirs = [
+    env.WEB_DIST_DIR ? resolve(env.WEB_DIST_DIR) : null,
+    resolve(process.cwd(), 'web-dist'),
+    resolve(process.cwd(), '..', 'sg-web', 'dist'),
+  ].filter((d): d is string => Boolean(d));
+
+  const webRoot = candidateWebDirs.find((dir) => existsSync(resolve(dir, 'index.html')));
+  if (webRoot && env.NODE_ENV !== 'test') {
+    await app.register(fastifyStatic, {
+      root: webRoot,
+      prefix: '/',
+      wildcard: false,
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      const url = request.url || '';
+      if (
+        request.method === 'GET' &&
+        !url.startsWith('/api/') &&
+        !url.startsWith('/docs') &&
+        url !== '/health'
+      ) {
+        return reply.sendFile('index.html');
+      }
+      return reply.code(404).send({
+        errorCode: 'NOT_FOUND',
+        message: 'Route not found',
+      });
+    });
+  }
 
   return app;
 }

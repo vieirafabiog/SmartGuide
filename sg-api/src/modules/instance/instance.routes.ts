@@ -7,17 +7,6 @@ import type { AppEnv } from '../../config/env.js';
 import type { Database } from '../../db/index.js';
 import { instanceSettings, SUPPORTED_LOCALES } from '../../db/schema/index.js';
 
-/**
- * Produces a non-sensitive display hint for SG_LICENSE_KEY without leaking raw secrets.
- */
-export function buildLicenseKeyHint(licenseKey?: string): string | null {
-  if (!licenseKey) return null;
-  const trimmed = licenseKey.trim();
-  if (!trimmed) return null;
-  if (trimmed.length <= 12) return '****';
-  return `${trimmed.slice(0, 8)}...${trimmed.slice(-4)}`;
-}
-
 const updateSettingsSchema = z
   .object({
     siteName: z.string().trim().min(1).max(120).optional(),
@@ -37,13 +26,19 @@ const updateSettingsSchema = z
       .optional(),
     defaultLocale: z.enum(SUPPORTED_LOCALES).optional(),
     allowPublicSignup: z.boolean().optional(),
+    certificateSignerName: z.string().trim().max(120).nullable().optional(),
+    certificateSignerRole: z.string().trim().max(120).nullable().optional(),
+    certificateFooterText: z.string().trim().max(240).nullable().optional(),
   })
   .refine(
     (data) =>
       data.siteName !== undefined ||
       data.logoUrl !== undefined ||
       data.defaultLocale !== undefined ||
-      data.allowPublicSignup !== undefined,
+      data.allowPublicSignup !== undefined ||
+      data.certificateSignerName !== undefined ||
+      data.certificateSignerRole !== undefined ||
+      data.certificateFooterText !== undefined,
     { message: 'At least one setting field must be provided' },
   );
 
@@ -72,9 +67,10 @@ export function registerInstanceRoutes(
       defaultLocale: settings?.defaultLocale ?? deps.env.APP_DEFAULT_LOCALE,
       allowPublicSignup:
         settings?.allowPublicSignup ?? deps.env.AUTH_ALLOW_PUBLIC_SIGNUP,
+      certificateSignerName: settings?.certificateSignerName ?? null,
+      certificateSignerRole: settings?.certificateSignerRole ?? null,
+      certificateFooterText: settings?.certificateFooterText ?? null,
       authProviders: getEnabledAuthProviders(deps.env),
-      licenseConfigured: Boolean(deps.env.SG_LICENSE_KEY),
-      licenseKeyHint: buildLicenseKeyHint(deps.env.SG_LICENSE_KEY),
       uploadLimits: {
         maxImageMb: deps.env.STORAGE_MAX_IMAGE_MB,
         maxVideoMb: deps.env.STORAGE_MAX_VIDEO_MB,
@@ -100,6 +96,9 @@ export function registerInstanceRoutes(
         logoUrl?: string | null;
         defaultLocale?: (typeof SUPPORTED_LOCALES)[number];
         allowPublicSignup?: boolean;
+        certificateSignerName?: string | null;
+        certificateSignerRole?: string | null;
+        certificateFooterText?: string | null;
         updatedAt: Date;
       } = {
         updatedAt: new Date(),
@@ -116,6 +115,18 @@ export function registerInstanceRoutes(
       }
       if (parsed.data.allowPublicSignup !== undefined) {
         patchValues.allowPublicSignup = parsed.data.allowPublicSignup;
+      }
+      if (parsed.data.certificateSignerName !== undefined) {
+        patchValues.certificateSignerName =
+          parsed.data.certificateSignerName === '' ? null : parsed.data.certificateSignerName;
+      }
+      if (parsed.data.certificateSignerRole !== undefined) {
+        patchValues.certificateSignerRole =
+          parsed.data.certificateSignerRole === '' ? null : parsed.data.certificateSignerRole;
+      }
+      if (parsed.data.certificateFooterText !== undefined) {
+        patchValues.certificateFooterText =
+          parsed.data.certificateFooterText === '' ? null : parsed.data.certificateFooterText;
       }
 
       const updated = await deps.db

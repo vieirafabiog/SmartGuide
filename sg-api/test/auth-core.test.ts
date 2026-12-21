@@ -29,7 +29,8 @@ describe('Better Auth core & single-tenant RBAC permissions', () => {
     expect(typeof auth.handler).toBe('function');
     expect(auth.options.emailAndPassword?.enabled).toBe(true);
     expect(auth.options.emailAndPassword?.minPasswordLength).toBe(8);
-    expect(auth.options.emailAndPassword?.disableSignUp).toBe(true);
+    expect(auth.options.emailAndPassword?.disableSignUp).toBe(false);
+    expect(auth.options.session?.cookieCache?.enabled).toBe(false);
     expect(auth.options.user?.additionalFields?.role?.input).toBe(false);
     expect(auth.options.user?.additionalFields?.isActive?.input).toBe(false);
     expect(auth.options.account?.accountLinking?.enabled).toBe(true);

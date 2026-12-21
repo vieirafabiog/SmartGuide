@@ -1,6 +1,6 @@
 import { boolean, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 
-export const USER_ROLES = ['admin', 'creator', 'user'] as const;
+export const USER_ROLES = ['admin', 'manager', 'creator', 'user'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const SUPPORTED_LOCALES = ['pt-BR', 'en', 'es'] as const;
@@ -14,6 +14,7 @@ export const user = pgTable('user', {
   image: text('image'),
   role: text('role', { enum: USER_ROLES }).notNull().default('user'),
   isActive: boolean('is_active').notNull().default(true),
+  allowOauth: boolean('allow_oauth').notNull().default(true),
   preferredLocale: text('preferred_locale', { enum: SUPPORTED_LOCALES })
     .notNull()
     .default('pt-BR'),

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import type { Database } from '../../db/index.js';
-import { TRAINING_STATUSES } from '../../db/schema/index.js';
+import { TRAINING_LEVELS, TRAINING_STATUSES } from '../../db/schema/index.js';
 import type { StorageConnector } from '../../storage/index.js';
 import {
   createDrizzleTrainingsRepository,
@@ -21,6 +21,7 @@ const listTrainingsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(200).optional(),
   status: z.enum(TRAINING_STATUSES).optional(),
+  level: z.enum(TRAINING_LEVELS).optional(),
   categoryId: z.string().uuid().optional(),
   isPublic: z
     .enum(['true', 'false'])
@@ -45,6 +46,13 @@ const createTrainingSchema = z.object({
   status: z.enum(TRAINING_STATUSES).optional(),
   isPublic: z.boolean().optional(),
   allowComments: z.boolean().optional(),
+  certificateEnabled: z.boolean().optional(),
+  certificateTemplateId: z.string().uuid().nullable().optional(),
+  estimatedMinutes: z.number().int().min(1).max(10000).nullable().optional(),
+  level: z.enum(TRAINING_LEVELS).optional(),
+  tags: z.array(z.string().trim().min(1).max(50)).max(30).optional(),
+  validityDays: z.number().int().min(1).max(3650).nullable().optional(),
+  requireAcknowledgement: z.boolean().optional(),
   categoryIds: z.array(z.string().uuid()).max(50).optional(),
 });
 
@@ -56,6 +64,13 @@ const updateTrainingSchema = z
     status: z.enum(TRAINING_STATUSES).optional(),
     isPublic: z.boolean().optional(),
     allowComments: z.boolean().optional(),
+    certificateEnabled: z.boolean().optional(),
+    certificateTemplateId: z.string().uuid().nullable().optional(),
+    estimatedMinutes: z.number().int().min(1).max(10000).nullable().optional(),
+    level: z.enum(TRAINING_LEVELS).optional(),
+    tags: z.array(z.string().trim().min(1).max(50)).max(30).optional(),
+    validityDays: z.number().int().min(1).max(3650).nullable().optional(),
+    requireAcknowledgement: z.boolean().optional(),
     categoryIds: z.array(z.string().uuid()).max(50).optional(),
   })
   .refine(
@@ -66,6 +81,13 @@ const updateTrainingSchema = z
       data.status !== undefined ||
       data.isPublic !== undefined ||
       data.allowComments !== undefined ||
+      data.certificateEnabled !== undefined ||
+      data.certificateTemplateId !== undefined ||
+      data.estimatedMinutes !== undefined ||
+      data.level !== undefined ||
+      data.tags !== undefined ||
+      data.validityDays !== undefined ||
+      data.requireAcknowledgement !== undefined ||
       data.categoryIds !== undefined,
     { message: 'At least one training field must be provided' },
   );
@@ -119,6 +141,7 @@ export function registerTrainingRoutes(
         pageSize: parsed.data.pageSize,
         search: parsed.data.search,
         status: parsed.data.status,
+        level: parsed.data.level,
         categoryId: parsed.data.categoryId,
         isPublic: parsed.data.isPublic,
       });
@@ -176,6 +199,13 @@ export function registerTrainingRoutes(
           status: parsed.data.status,
           isPublic: parsed.data.isPublic,
           allowComments: parsed.data.allowComments,
+          certificateEnabled: parsed.data.certificateEnabled,
+          certificateTemplateId: parsed.data.certificateTemplateId,
+          estimatedMinutes: parsed.data.estimatedMinutes,
+          level: parsed.data.level,
+          tags: parsed.data.tags,
+          validityDays: parsed.data.validityDays,
+          requireAcknowledgement: parsed.data.requireAcknowledgement,
           categoryIds: parsed.data.categoryIds,
         });
         return reply.code(201).send({ training });
@@ -217,6 +247,13 @@ export function registerTrainingRoutes(
           status: parsed.data.status,
           isPublic: parsed.data.isPublic,
           allowComments: parsed.data.allowComments,
+          certificateEnabled: parsed.data.certificateEnabled,
+          certificateTemplateId: parsed.data.certificateTemplateId,
+          estimatedMinutes: parsed.data.estimatedMinutes,
+          level: parsed.data.level,
+          tags: parsed.data.tags,
+          validityDays: parsed.data.validityDays,
+          requireAcknowledgement: parsed.data.requireAcknowledgement,
           categoryIds: parsed.data.categoryIds,
         });
         return reply.code(200).send({ training });
