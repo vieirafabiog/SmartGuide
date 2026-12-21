@@ -24,6 +24,7 @@ import { registerCommentRoutes } from './modules/comments/comments.routes.js';
 import { registerGroupRoutes } from './modules/groups/groups.routes.js';
 import { registerInstanceRoutes } from './modules/instance/instance.routes.js';
 import { registerExternalApiRoutes } from './modules/integrations/external-api.routes.js';
+import { registerAiRoutes } from './modules/ai/ai.routes.js';
 import { registerLearningPathRoutes } from './modules/learning-paths/learning-paths.routes.js';
 import { registerMediaRoutes } from './modules/media/media.routes.js';
 import { registerNotificationAndAuthExtraRoutes } from './modules/notifications/notifications.routes.js';
@@ -268,6 +269,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
   registerWebhookRoutes(app, { db, auth });
   registerPackageAndComplianceRoutes(app, { db, auth, storage });
   registerExternalApiRoutes(app, { db });
+  registerAiRoutes(app, { db, auth, env });
 
   // Serve built sg-web SPA on the exact same port when available
   const candidateWebDirs = [

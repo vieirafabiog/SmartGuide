@@ -5,6 +5,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -654,4 +655,156 @@ export const pushSubscriptions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('push_subscriptions_user_idx').on(table.userId)],
+);
+
+
+// ==================== ENTERPRISE AI MODULE ====================
+
+export const AI_PROVIDER_TYPES = [
+  'anthropic',
+  'openai',
+  'gemini',
+  'openai_compatible',
+] as const;
+export type AiProviderType = (typeof AI_PROVIDER_TYPES)[number];
+
+export const AI_MANAGER_SCOPES = ['managed_groups', 'global'] as const;
+export type AiManagerScope = (typeof AI_MANAGER_SCOPES)[number];
+
+export const AI_OVERRIDE_MODES = ['allow', 'deny'] as const;
+export type AiOverrideMode = (typeof AI_OVERRIDE_MODES)[number];
+
+export const AI_AUDIT_STATUSES = [
+  'success',
+  'error',
+  'blocked',
+  'quota_exceeded',
+] as const;
+export type AiAuditStatus = (typeof AI_AUDIT_STATUSES)[number];
+
+export const aiProviders = pgTable('ai_providers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  providerType: text('provider_type').$type<AiProviderType>().notNull(),
+  model: text('model').notNull(),
+  baseUrl: text('base_url'),
+  encryptedApiKey: text('encrypted_api_key'),
+  apiKeyLast4: text('api_key_last4'),
+  customHeadersJson: jsonb('custom_headers_json').$type<Record<string, string> | null>(),
+  maxTokens: integer('max_tokens').notNull().default(1024),
+  temperature: real('temperature').notNull().default(0.2),
+  isActive: boolean('is_active').notNull().default(false),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiSettings = pgTable('ai_settings', {
+  id: integer('id').primaryKey().default(1),
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  activeProviderId: uuid('active_provider_id').references(() => aiProviders.id, {
+    onDelete: 'set null',
+  }),
+  allowedRoles: text('allowed_roles')
+    .array()
+    .notNull()
+    .default(['admin', 'manager', 'creator', 'user']),
+  allowedGroupIds: text('allowed_group_ids').array().notNull().default([]),
+  allowTrainingQa: boolean('allow_training_qa').notNull().default(true),
+  allowSelfAnalytics: boolean('allow_self_analytics').notNull().default(true),
+  allowTeamAnalytics: boolean('allow_team_analytics').notNull().default(true),
+  managerScope: text('manager_scope').$type<AiManagerScope>().notNull().default('managed_groups'),
+  dailyMessageLimit: integer('daily_message_limit').notNull().default(50),
+  monthlyTokenLimit: integer('monthly_token_limit').notNull().default(500000),
+  systemInstructions: text('system_instructions').notNull().default(''),
+  lastIndexedAt: timestamp('last_indexed_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiUserOverrides = pgTable('ai_user_overrides', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  mode: text('mode').$type<AiOverrideMode>().notNull(),
+  dailyMessageLimitOverride: integer('daily_message_limit_override'),
+  reason: text('reason').notNull().default(''),
+  updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiConversations = pgTable(
+  'ai_conversations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_ai_conversations_user').on(table.userId, table.updatedAt)],
+);
+
+export const aiMessages = pgTable(
+  'ai_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => aiConversations.id, { onDelete: 'cascade' }),
+    role: text('role').$type<'user' | 'assistant'>().notNull(),
+    content: text('content').notNull(),
+    citationsJson: jsonb('citations_json').notNull().default([]),
+    providerName: text('provider_name'),
+    model: text('model'),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_ai_messages_conv').on(table.conversationId, table.createdAt)],
+);
+
+export const aiAuditLogs = pgTable(
+  'ai_audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id'),
+    providerId: uuid('provider_id'),
+    providerName: text('provider_name').notNull().default(''),
+    model: text('model').notNull().default(''),
+    status: text('status').$type<AiAuditStatus>().notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    latencyMs: integer('latency_ms').notNull().default(0),
+    consultedTrainingIds: text('consulted_training_ids').array().notNull().default([]),
+    toolsUsed: text('tools_used').array().notNull().default([]),
+    errorCode: text('error_code'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_ai_audit_created').on(table.createdAt),
+    index('idx_ai_audit_user_created').on(table.userId, table.createdAt),
+  ],
+);
+
+export const aiKnowledgeChunks = pgTable(
+  'ai_knowledge_chunks',
+  {
+    stepId: uuid('step_id')
+      .primaryKey()
+      .references(() => trainingSteps.id, { onDelete: 'cascade' }),
+    trainingId: uuid('training_id')
+      .notNull()
+      .references(() => trainings.id, { onDelete: 'cascade' }),
+    trainingTitle: text('training_title').notNull(),
+    stepTitle: text('step_title').notNull(),
+    stepOrder: integer('step_order').notNull().default(0),
+    plainText: text('plain_text').notNull().default(''),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_ai_knowledge_training').on(table.trainingId)],
 );

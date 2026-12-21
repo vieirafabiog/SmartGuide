@@ -101,6 +101,7 @@ const rawEnvSchema = z
     BETTER_AUTH_SECRET: z
       .string()
       .min(16, 'BETTER_AUTH_SECRET must be at least 16 characters'),
+    AI_ENCRYPTION_KEY: optionalString,
     BETTER_AUTH_URL: optionalHttpUrl,
     AUTH_ALLOW_EMAIL_PASSWORD: envBoolean(true),
     AUTH_ALLOW_PUBLIC_SIGNUP: envBoolean(false),
