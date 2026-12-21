@@ -22,6 +22,7 @@ import {
   type NotificationItem,
 } from '../services/lms.service';
 import { pushService } from '../services/push.service';
+import { aiService } from '../services/ai.service';
 import { storageService } from '../services/storage.service';
 import { showAlert } from '../utils/dialog';
 import { CoreButton, CoreInput, CoreModal } from './ui/CoreUI';
@@ -168,6 +169,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const siteName = instanceInfo?.name || 'Smart Guide';
   const [logoUri, setLogoUri] = useState<string | null>(null);
+  const [aiAvailable, setAiAvailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setAiAvailable(false);
+      return;
+    }
+    void aiService
+      .getAccess()
+      .then((res) => {
+        if (active) setAiAvailable(Boolean(res.enabled && res.canAccess));
+      })
+      .catch(() => {
+        if (active) setAiAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, pathname]);
 
   useEffect(() => {
     let active = true;
@@ -207,6 +228,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         label: t('nav.myCourses'),
         icon: 'folder-open-outline',
         path: '/my-trainings',
+      });
+    }
+
+    if (aiAvailable) {
+      items.push({
+        id: 'assistant',
+        label: t('nav.assistant'),
+        icon: 'sparkles-outline',
+        path: '/assistant',
       });
     }
 
@@ -291,6 +321,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             adminTab: 'api-keys',
           },
           {
+            id: 'ai',
+            label: t('nav.aiGovernance'),
+            icon: 'sparkles-outline',
+            path: '/admin?tab=ai',
+            adminTab: 'ai',
+          },
+          {
             id: 'settings',
             label: t('nav.settings'),
             icon: 'settings-outline',
@@ -317,7 +354,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
 
     return items;
-  }, [canAuthor, canManage, isAdmin, isCreator, t]);
+  }, [aiAvailable, canAuthor, canManage, isAdmin, isCreator, t]);
 
   const isItemActive = (item: NavItem): boolean => {
     if (item.adminTab) {
@@ -331,6 +368,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       pathname.endsWith('/edit') ||
       pathname.endsWith('/share') ||
       pathname.endsWith('/progress');
+    if (item.path === '/assistant' && pathname.startsWith('/assistant')) {
+      return true;
+    }
     if (item.path === '/help' && pathname.startsWith('/help')) {
       return true;
     }

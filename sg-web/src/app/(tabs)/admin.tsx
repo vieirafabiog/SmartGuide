@@ -15,6 +15,7 @@ import { InstanceSettingsTab } from '../../components/admin/InstanceSettingsTab'
 import { ApiKeysTab } from '../../components/admin/ApiKeysTab';
 import { WebhooksTab } from '../../components/admin/WebhooksTab';
 import { CertificateTemplatesTab } from '../../components/admin/CertificateTemplatesTab';
+import { AiGovernanceTab } from '../../components/admin/AiGovernanceTab';
 
 type AdminTabKey =
   | 'analytics'
@@ -27,7 +28,8 @@ type AdminTabKey =
   | 'categories'
   | 'webhooks'
   | 'settings'
-  | 'api-keys';
+  | 'api-keys'
+  | 'ai';
 
 export default function AdminScreen() {
   const { t } = useTranslation();
@@ -80,8 +82,9 @@ export default function AdminScreen() {
           { key: 'users' as const, label: t('nav.users') },
           { key: 'categories' as const, label: t('nav.categories') },
           { key: 'webhooks' as const, label: t('nav.webhooks') },
-          { key: 'settings' as const, label: t('nav.settings') },
           { key: 'api-keys' as const, label: t('nav.apiKeys') },
+          { key: 'ai' as const, label: t('nav.aiGovernance') },
+          { key: 'settings' as const, label: t('nav.settings') },
         ]
       : []),
   ];
@@ -144,6 +147,7 @@ export default function AdminScreen() {
       {activeTab === 'webhooks' && isAdmin ? <WebhooksTab /> : null}
       {activeTab === 'settings' && isAdmin ? <InstanceSettingsTab /> : null}
       {activeTab === 'api-keys' && isAdmin ? <ApiKeysTab /> : null}
+      {activeTab === 'ai' && isAdmin ? <AiGovernanceTab /> : null}
     </ScrollView>
   );
 }
