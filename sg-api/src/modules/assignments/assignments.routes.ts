@@ -10,6 +10,8 @@ import {
   categories,
   certificates,
   groups,
+  learningPathItems,
+  learningPaths,
   quizAttempts,
   quizzes,
   trainingAssignments,
@@ -513,6 +515,115 @@ export function registerAssignmentRoutes(
       }
 
       return reply.code(200).send({ assignment: updated });
+    },
+  );
+
+  app.post(
+    '/api/v1/assignments/learning-path',
+    { preHandler: [guards.requireAuth, guards.requireRole(['admin', 'manager'])] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const schema = z
+        .object({
+          pathId: z.string().uuid(),
+          targetType: z.enum(['user', 'group']),
+          targetUserId: z.string().min(1).nullable().optional(),
+          targetGroupId: z.string().uuid().nullable().optional(),
+          isMandatory: z.boolean().optional().default(true),
+          dueDate: z.string().datetime().nullable().optional(),
+          notes: z.string().trim().max(500).optional().default(''),
+        })
+        .refine(
+          (d) => (d.targetType === 'user' ? Boolean(d.targetUserId) : Boolean(d.targetGroupId)),
+          { message: 'Target user or group is required' },
+        );
+
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          errorCode: 'INVALID_REQUEST',
+          message: parsed.error.issues.map((i) => i.message).join('; '),
+        });
+      }
+
+      const data = parsed.data;
+      const [pathRow] = await deps.db
+        .select({ id: learningPaths.id, title: learningPaths.title })
+        .from(learningPaths)
+        .where(eq(learningPaths.id, data.pathId))
+        .limit(1);
+      if (!pathRow) {
+        return reply.code(404).send({ errorCode: 'NOT_FOUND', message: 'Learning path not found' });
+      }
+
+      const items = await deps.db
+        .select({ trainingId: learningPathItems.trainingId })
+        .from(learningPathItems)
+        .where(eq(learningPathItems.pathId, pathRow.id));
+
+      if (items.length === 0) {
+        return reply.code(400).send({
+          errorCode: 'EMPTY_LEARNING_PATH',
+          message: 'Learning path has no trainings',
+        });
+      }
+
+      let assignedCount = 0;
+      let skippedCount = 0;
+      for (const item of items) {
+        const [dup] = await deps.db
+          .select({ id: trainingAssignments.id })
+          .from(trainingAssignments)
+          .where(
+            and(
+              eq(trainingAssignments.trainingId, item.trainingId),
+              eq(trainingAssignments.targetType, data.targetType),
+              data.targetType === 'user'
+                ? eq(trainingAssignments.targetUserId, data.targetUserId!)
+                : eq(trainingAssignments.targetGroupId, data.targetGroupId!),
+            ),
+          )
+          .limit(1);
+        if (dup) {
+          skippedCount += 1;
+          continue;
+        }
+        await deps.db.insert(trainingAssignments).values({
+          trainingId: item.trainingId,
+          targetType: data.targetType,
+          targetUserId: data.targetType === 'user' ? data.targetUserId! : null,
+          targetGroupId: data.targetType === 'group' ? data.targetGroupId! : null,
+          isMandatory: data.isMandatory,
+          dueDate: data.dueDate ? new Date(data.dueDate) : null,
+          assignedBy: request.currentUser!.id,
+          notes: data.notes || `Trilha: ${pathRow.title}`,
+        });
+        assignedCount += 1;
+      }
+
+      const targetUserIds =
+        data.targetType === 'user'
+          ? [data.targetUserId!]
+          : (
+              await deps.db
+                .select({ userId: userGroups.userId })
+                .from(userGroups)
+                .where(eq(userGroups.groupId, data.targetGroupId!))
+            ).map((r) => r.userId);
+
+      if (assignedCount > 0 && targetUserIds.length > 0) {
+        await createNotifications(
+          deps.db,
+          targetUserIds.map((uid) => ({
+            userId: uid,
+            type: 'assignment',
+            title: data.isMandatory ? 'Nova trilha obrigatória' : 'Nova trilha atribuída',
+            message: `Você recebeu a trilha "${pathRow.title}" (${assignedCount} treinamento(s)).`,
+            linkPath: '/paths',
+          })),
+        );
+      }
+
+      return reply.code(201).send({ assignedCount, skippedCount, pathTitle: pathRow.title });
     },
   );
 

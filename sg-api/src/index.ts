@@ -6,6 +6,7 @@ import { createDbContext } from './db/index.js';
 import { runMigrations } from './db/migrate.js';
 import { seedDatabase } from './db/seed.js';
 import { ensureVapidConfig } from './modules/notifications/push.service.js';
+import { reindexAllKnowledge } from './modules/ai/rls-rag.service.js';
 import { buildServer } from './server.js';
 import { createStorageConnector } from './storage/index.js';
 
@@ -42,6 +43,7 @@ export async function startServer(): Promise<void> {
   await runMigrations(pool);
   await seedDatabase(db, env);
   await ensureVapidConfig(db).catch(() => undefined);
+  void reindexAllKnowledge(db).catch(() => undefined);
 
   const storage = createStorageConnector(env);
   const auth = createAuth(db, env);

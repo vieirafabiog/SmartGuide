@@ -762,7 +762,12 @@
     "emptyTitle": "Nenhuma atribuição registrada",
     "deleteTitle": "Remover atribuição",
     "deleteConfirm": "Remover atribuição de \"{{title}}\"?",
-    "restrictedAccess": "Acesso restrito a gestores e administradores."
+    "restrictedAccess": "Acesso restrito a gestores e administradores.",
+    "assignType": "Tipo de conteúdo",
+    "typeTraining": "Treinamento",
+    "typePath": "Trilha completa",
+    "selectPath": "Selecionar trilha",
+    "pathAssignedSuccess": "Trilha atribuída ({{count}} treinamento(s) vinculados)."
   },
   "quiz": {
     "tabLabel": "Avaliações",
@@ -827,7 +832,8 @@
     "completedOf": "{{done}} de {{total}} concluídos",
     "locked": "Bloqueado",
     "unlocked": "Disponível",
-    "done": "Concluído"
+    "done": "Concluído",
+    "editTitle": "Editar trilha"
   },
   "notifications": {
     "title": "Notificações",

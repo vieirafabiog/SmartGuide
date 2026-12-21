@@ -352,6 +352,7 @@ function splitBlockByInlineMedia(block: RichTextBlock): RichTextBlock[] {
   };
 
   const regex = new RegExp(INLINE_MEDIA_TOKEN_REGEX.source, 'gi');
+  let emittedMedia = false;
   for (const span of block.spans) {
     let lastIndex = 0;
     let m: RegExpExecArray | null;
@@ -362,6 +363,7 @@ function splitBlockByInlineMedia(block: RichTextBlock): RichTextBlock[] {
         appendSpan(currentSpans, before, span);
       }
       flushCurrent();
+      emittedMedia = true;
       result.push({
         kind: 'inlineMedia',
         mediaKind: (m[1] || 'image').toLowerCase(),
@@ -375,6 +377,39 @@ function splitBlockByInlineMedia(block: RichTextBlock): RichTextBlock[] {
     }
   }
   flushCurrent();
+
+  if (!emittedMedia && block.spans.length > 0) {
+    const fallbackResult: RichTextBlock[] = [];
+    const baseStyle = block.spans[0]!;
+    let lastIdx = 0;
+    let m: RegExpExecArray | null;
+    regex.lastIndex = 0;
+    while ((m = regex.exec(fullText)) !== null) {
+      const before = fullText.slice(lastIdx, m.index).trim();
+      if (before) {
+        fallbackResult.push({
+          kind: 'paragraph',
+          align: 'align' in block ? block.align : undefined,
+          spans: [{ ...baseStyle, text: before }],
+        });
+      }
+      fallbackResult.push({
+        kind: 'inlineMedia',
+        mediaKind: (m[1] || 'image').toLowerCase(),
+        index: Number(m[2]),
+      });
+      lastIdx = regex.lastIndex;
+    }
+    const tail = fullText.slice(lastIdx).trim();
+    if (tail) {
+      fallbackResult.push({
+        kind: 'paragraph',
+        align: 'align' in block ? block.align : undefined,
+        spans: [{ ...baseStyle, text: tail }],
+      });
+    }
+    if (fallbackResult.length > 0) return fallbackResult;
+  }
 
   return result;
 }

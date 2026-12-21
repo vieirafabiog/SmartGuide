@@ -395,7 +395,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const renderNavList = (collapsed: boolean) => (
-    <ScrollView style={styles.sidebarNav} contentContainerStyle={styles.sidebarNavContent}>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      style={[
+        styles.sidebarNav,
+        Platform.OS === 'web'
+          ? ({ scrollbarWidth: 'none', msOverflowStyle: 'none' } as any)
+          : null,
+      ]}
+      contentContainerStyle={styles.sidebarNavContent}
+    >
       {navItems.map((item) => {
         if (item.children && item.children.length > 0) {
           const groupActive = item.children.some((c) => isItemActive(c));

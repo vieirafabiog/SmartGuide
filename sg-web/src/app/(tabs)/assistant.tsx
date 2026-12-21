@@ -426,7 +426,9 @@ export default function AssistantScreen() {
                                 key={`${msg.id}-${c.stepId}`}
                                 onPress={() =>
                                   router.push(
-                                    `/training/${c.trainingId}?mode=study&stepId=${c.stepId}` as any,
+                                    (c.trainingId === '__help__'
+                                      ? '/help'
+                                      : `/training/${c.trainingId}?mode=study&stepId=${c.stepId}`) as any,
                                   )
                                 }
                                 style={[

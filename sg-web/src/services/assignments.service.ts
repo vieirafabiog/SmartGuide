@@ -67,6 +67,21 @@ export const assignmentsService = {
     return res.assignment;
   },
 
+  async createPathAssignment(payload: {
+    pathId: string;
+    targetType: 'user' | 'group';
+    targetUserId?: string;
+    targetGroupId?: string;
+    isMandatory?: boolean;
+    dueDate?: string | null;
+    notes?: string;
+  }) {
+    return apiClient.post<{ assignedCount: number; skippedCount: number; pathTitle: string }>(
+      '/api/v1/assignments/learning-path',
+      payload,
+    );
+  },
+
   async remove(id: string) {
     await apiClient.delete(`/api/v1/assignments/${id}`);
   },

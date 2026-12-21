@@ -762,7 +762,12 @@
     "emptyTitle": "No hay asignaciones registradas",
     "deleteTitle": "Eliminar asignación",
     "deleteConfirm": "¿Eliminar asignación de \"{{title}}\"?",
-    "restrictedAccess": "Acceso restringido a gerentes y administradores."
+    "restrictedAccess": "Acceso restringido a gerentes y administradores.",
+    "assignType": "Tipo de contenido",
+    "typeTraining": "Capacitación",
+    "typePath": "Ruta completa",
+    "selectPath": "Seleccionar ruta",
+    "pathAssignedSuccess": "Ruta asignada ({{count}} capacitación(es) vinculadas)."
   },
   "quiz": {
     "tabLabel": "Evaluaciones",
@@ -827,7 +832,8 @@
     "completedOf": "{{done}} de {{total}} completados",
     "locked": "Bloqueado",
     "unlocked": "Disponible",
-    "done": "Completado"
+    "done": "Completado",
+    "editTitle": "Editar ruta"
   },
   "notifications": {
     "title": "Notificaciones",

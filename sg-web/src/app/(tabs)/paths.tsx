@@ -47,10 +47,12 @@ export default function LearningPathsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [editingPathId, setEditingPathId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [enforceOrder, setEnforceOrder] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [initialTrainingOpts, setInitialTrainingOpts] = useState<Array<{ value: string; label: string }>>([]);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -81,23 +83,52 @@ export default function LearningPathsScreen() {
     });
   }, [paths, search, progressFilter]);
 
-  const handleCreate = async () => {
+  const openCreateForm = () => {
+    setEditingPathId(null);
+    setTitle('');
+    setDescription('');
+    setEnforceOrder(true);
+    setSelectedIds([]);
+    setInitialTrainingOpts([]);
+    setViewMode('form');
+  };
+
+  const openEditForm = (p: LearningPath) => {
+    setEditingPathId(p.id);
+    setTitle(p.title);
+    setDescription(p.description || '');
+    setEnforceOrder(p.enforceOrder);
+    setSelectedIds(p.items.map((it) => it.trainingId));
+    setInitialTrainingOpts(
+      p.items.map((it) => ({ value: it.trainingId, label: it.trainingTitle })),
+    );
+    setViewMode('form');
+  };
+
+  const handleSave = async () => {
     if (!title.trim() || selectedIds.length === 0) {
       showAlert(t('common.error'), t('common.requiredField'));
       return;
     }
     setSaving(true);
     try {
-      await lmsService.createPath({
+      const payload = {
         title: title.trim(),
         description: description.trim(),
         enforceOrder,
         trainingIds: selectedIds,
-      });
+      };
+      if (editingPathId) {
+        await lmsService.updatePath(editingPathId, payload);
+      } else {
+        await lmsService.createPath(payload);
+      }
       setViewMode('list');
+      setEditingPathId(null);
       setTitle('');
       setDescription('');
       setSelectedIds([]);
+      setInitialTrainingOpts([]);
       showAlert(t('common.success'), t('paths.title'));
       await load();
     } catch (err) {
@@ -134,7 +165,7 @@ export default function LearningPathsScreen() {
           />
         </View>
         <PageHeader
-          title={t('paths.modalTitle')}
+          title={editingPathId ? t('paths.editTitle') : t('paths.modalTitle')}
           actions={
             <>
               <CoreButton
@@ -147,7 +178,7 @@ export default function LearningPathsScreen() {
                 icon="save-outline"
                 variant="primary"
                 disabled={saving}
-                onPress={() => void handleCreate()}
+                onPress={() => void handleSave()}
               />
             </>
           }
@@ -182,6 +213,7 @@ export default function LearningPathsScreen() {
               value={selectedIds}
               onChange={(vals) => setSelectedIds(vals)}
               fetcher={fetchTrainingOptions}
+              initialOptions={initialTrainingOpts}
               placeholder={t('paths.selectTrainings')}
             />
           </CoreField>
@@ -212,7 +244,7 @@ export default function LearningPathsScreen() {
               label={t('paths.newPath')}
               icon="add"
               variant="primary"
-              onPress={() => setViewMode('form')}
+              onPress={openCreateForm}
             />
           ) : null
         }
@@ -259,9 +291,20 @@ export default function LearningPathsScreen() {
               key={p.id}
               title={p.title}
               icon="git-network-outline"
-              actionLabel={canCreate ? t('common.delete') : undefined}
-              onAction={canCreate ? () => handleDelete(p) : undefined}
+              actionLabel={canCreate ? t('common.edit') : undefined}
+              onAction={canCreate ? () => openEditForm(p) : undefined}
             >
+              {canCreate ? (
+                <View style={{ alignItems: 'flex-end', marginBottom: 6 }}>
+                  <CoreButton
+                    label={t('common.delete')}
+                    icon="trash-outline"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => handleDelete(p)}
+                  />
+                </View>
+              ) : null}
               {p.description ? (
                 <Text style={[styles.desc, { color: theme.textSecondary }]}>{p.description}</Text>
               ) : null}

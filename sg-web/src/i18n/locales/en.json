@@ -762,7 +762,12 @@
     "emptyTitle": "No assignments found",
     "deleteTitle": "Remove assignment",
     "deleteConfirm": "Remove assignment for \"{{title}}\"?",
-    "restrictedAccess": "Access restricted to managers and administrators."
+    "restrictedAccess": "Access restricted to managers and administrators.",
+    "assignType": "Content type",
+    "typeTraining": "Training",
+    "typePath": "Learning path",
+    "selectPath": "Select learning path",
+    "pathAssignedSuccess": "Learning path assigned ({{count}} training(s) linked)."
   },
   "quiz": {
     "tabLabel": "Assessments",
@@ -827,7 +832,8 @@
     "completedOf": "{{done}} of {{total}} completed",
     "locked": "Locked",
     "unlocked": "Available",
-    "done": "Completed"
+    "done": "Completed",
+    "editTitle": "Edit learning path"
   },
   "notifications": {
     "title": "Notifications",

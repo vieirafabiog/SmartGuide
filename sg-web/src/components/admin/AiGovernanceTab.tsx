@@ -820,30 +820,7 @@ export function AiGovernanceTab() {
               icon="speedometer-outline"
               accentColor={theme.info}
             />
-            <KpiCard
-              label={t('aiAdmin.kpiIndexedSteps')}
-              value={knowledge.indexedSteps}
-              hint={
-                knowledge.lastIndexedAt
-                  ? new Date(knowledge.lastIndexedAt).toLocaleString()
-                  : t('aiAdmin.neverIndexed')
-              }
-              icon="library-outline"
-              accentColor={theme.success}
-            />
           </View>
-
-          <SectionCard
-            title={t('aiAdmin.knowledgeTitle')}
-            subtitle={t('aiAdmin.knowledgeSubtitle')}
-            icon="library-outline"
-            actionLabel={reindexing ? t('common.loading') : t('aiAdmin.reindexBtn')}
-            onAction={() => void handleReindex()}
-          >
-            <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-              {t('aiAdmin.knowledgeCount', { count: knowledge.indexedSteps })}
-            </Text>
-          </SectionCard>
 
           <FilterBar>
             <AsyncCombobox

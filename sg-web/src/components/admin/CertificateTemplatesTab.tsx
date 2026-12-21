@@ -55,6 +55,7 @@ export function CertificateTemplatesTab() {
   const [templates, setTemplates] = useState<CertificateTemplate[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [previewWidth, setPreviewWidth] = useState(520);
   const [saving, setSaving] = useState(false);
 
   // Editor state
@@ -487,20 +488,47 @@ export function CertificateTemplatesTab() {
           <View style={{ flex: 1.15, width: '100%' }}>
             <SectionCard title={t('certTemplates.livePreview')} icon="eye-outline">
               {Platform.OS === 'web' ? (
-                <View style={styles.previewFrameWrap}>
-                  <iframe
-                    srcDoc={previewHtml}
-                    title="Certificate Preview"
-                    style={{
-                      width: '1080px',
-                      height: '760px',
-                      border: 'none',
-                      transform: 'scale(0.54)',
-                      transformOrigin: 'top left',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                </View>
+                (() => {
+                  const scale = Math.min(1, Math.max(0.24, (previewWidth - 20) / 1123));
+                  const scaledW = Math.round(1123 * scale);
+                  const scaledH = Math.round(794 * scale);
+                  return (
+                    <View
+                      onLayout={(e) => {
+                        const w = Math.floor(e.nativeEvent.layout.width);
+                        if (w > 120 && Math.abs(w - previewWidth) > 4) setPreviewWidth(w);
+                      }}
+                      style={[
+                        styles.previewFrameWrap,
+                        { backgroundColor: theme.bgElevated, height: scaledH + 20 },
+                      ]}
+                    >
+                      <View
+                        style={{
+                          width: scaledW,
+                          height: scaledH,
+                          overflow: 'hidden',
+                          borderRadius: 6,
+                          backgroundColor: '#FFFFFF',
+                        }}
+                      >
+                        <iframe
+                          srcDoc={previewHtml}
+                          sandbox="allow-same-origin"
+                          title="Certificate Preview"
+                          style={{
+                            width: '1123px',
+                            height: '794px',
+                            border: 'none',
+                            transform: `scale(${scale})`,
+                            transformOrigin: 'top left',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                      </View>
+                    </View>
+                  );
+                })()
               ) : (
                 <SurfaceCard>
                   <Text style={{ color: theme.textSecondary, fontSize: 13 }}>

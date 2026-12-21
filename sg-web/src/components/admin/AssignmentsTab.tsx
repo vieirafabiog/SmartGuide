@@ -13,7 +13,9 @@ import {
   fetchGroupOptions,
   fetchTrainingOptions,
   fetchUserOptions,
+  type ComboboxFetcher,
 } from '../ui/AsyncCombobox';
+import { lmsService } from '../../services/lms.service';
 import {
   CoreButton,
   CoreField,
@@ -40,7 +42,9 @@ export function AssignmentsTab() {
   const [filterMandatory, setFilterMandatory] = useState<'all' | 'mandatory' | 'optional'>('all');
 
   // Form
+  const [assignSource, setAssignSource] = useState<'training' | 'path'>('training');
   const [trainingId, setTrainingId] = useState<string | null>(null);
+  const [pathId, setPathId] = useState<string | null>(null);
   const [targetType, setTargetType] = useState<'group' | 'user'>('group');
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetUserId, setTargetUserId] = useState<string | null>(null);
@@ -78,8 +82,27 @@ export function AssignmentsTab() {
     });
   }, [items, search, filterTarget, filterMandatory]);
 
+  const fetchPathOptions: ComboboxFetcher = async ({ search }) => {
+    const all = await lmsService.listPaths();
+    const q = search.trim().toLowerCase();
+    const filtered = q ? all.filter((p) => p.title.toLowerCase().includes(q)) : all;
+    return {
+      items: filtered.map((p) => ({
+        value: p.id,
+        label: p.title,
+        subtitle: `${p.totalItems} treinamento(s)`,
+      })),
+      hasMore: false,
+      total: filtered.length,
+    };
+  };
+
   const handleCreate = async () => {
-    if (!trainingId) {
+    if (assignSource === 'training' && !trainingId) {
+      showAlert(t('common.error'), t('common.requiredField'));
+      return;
+    }
+    if (assignSource === 'path' && !pathId) {
       showAlert(t('common.error'), t('common.requiredField'));
       return;
     }
@@ -102,20 +125,36 @@ export function AssignmentsTab() {
 
     setSaving(true);
     try {
-      await assignmentsService.create({
-        trainingId,
-        targetType,
-        targetGroupId: targetType === 'group' ? targetGroupId! : undefined,
-        targetUserId: targetType === 'user' ? targetUserId! : undefined,
-        isMandatory,
-        dueDate: dueDateIso,
-      });
+      if (assignSource === 'path') {
+        const res = await assignmentsService.createPathAssignment({
+          pathId: pathId!,
+          targetType,
+          targetGroupId: targetType === 'group' ? targetGroupId! : undefined,
+          targetUserId: targetType === 'user' ? targetUserId! : undefined,
+          isMandatory,
+          dueDate: dueDateIso,
+        });
+        showAlert(
+          t('common.success'),
+          t('assignments.pathAssignedSuccess', { count: res.assignedCount }),
+        );
+      } else {
+        await assignmentsService.create({
+          trainingId: trainingId!,
+          targetType,
+          targetGroupId: targetType === 'group' ? targetGroupId! : undefined,
+          targetUserId: targetType === 'user' ? targetUserId! : undefined,
+          isMandatory,
+          dueDate: dueDateIso,
+        });
+        showAlert(t('common.success'), t('assignments.title'));
+      }
       setViewMode('list');
       setTrainingId(null);
+      setPathId(null);
       setTargetGroupId(null);
       setTargetUserId(null);
       setDueDateStr('');
-      showAlert(t('common.success'), t('assignments.title'));
       await load();
     } catch (err) {
       showAlert(t('common.error'), translateApiError(err));
@@ -168,15 +207,44 @@ export function AssignmentsTab() {
         />
 
         <SectionCard title={t('assignments.title')} icon="checkbox-outline" style={{ maxWidth: 780 }}>
-          <CoreField label={t('assignments.colTraining')}>
-            <AsyncCombobox
-              mode="single"
-              value={trainingId}
-              onChange={(val) => setTrainingId(val)}
-              fetcher={fetchTrainingOptions}
-              placeholder={t('assignments.colTraining')}
-            />
+          <CoreField label={t('assignments.assignType')}>
+            <View style={styles.row}>
+              <CoreButton
+                label={t('assignments.typeTraining')}
+                size="sm"
+                variant={assignSource === 'training' ? 'primary' : 'default'}
+                onPress={() => setAssignSource('training')}
+              />
+              <CoreButton
+                label={t('assignments.typePath')}
+                size="sm"
+                variant={assignSource === 'path' ? 'primary' : 'default'}
+                onPress={() => setAssignSource('path')}
+              />
+            </View>
           </CoreField>
+
+          {assignSource === 'training' ? (
+            <CoreField label={t('assignments.colTraining')}>
+              <AsyncCombobox
+                mode="single"
+                value={trainingId}
+                onChange={(val) => setTrainingId(val)}
+                fetcher={fetchTrainingOptions}
+                placeholder={t('assignments.colTraining')}
+              />
+            </CoreField>
+          ) : (
+            <CoreField label={t('assignments.selectPath')}>
+              <AsyncCombobox
+                mode="single"
+                value={pathId}
+                onChange={(val) => setPathId(val)}
+                fetcher={fetchPathOptions}
+                placeholder={t('assignments.selectPath')}
+              />
+            </CoreField>
+          )}
 
           <CoreField label={t('assignments.colTarget')}>
             <View style={styles.row}>

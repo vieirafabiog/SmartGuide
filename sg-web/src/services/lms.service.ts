@@ -197,6 +197,12 @@ export const lmsService = {
   }) {
     return apiClient.post('/api/v1/learning-paths', payload);
   },
+  async updatePath(
+    id: string,
+    payload: { title: string; description?: string; enforceOrder?: boolean; trainingIds: string[] },
+  ) {
+    return apiClient.put(`/api/v1/learning-paths/${id}`, payload);
+  },
   async deletePath(id: string) {
     await apiClient.delete(`/api/v1/learning-paths/${id}`);
   },

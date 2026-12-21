@@ -5,6 +5,7 @@ import type { AuthInstance } from '../../auth/auth.js';
 import { createAuthGuards } from '../../auth/guards.js';
 import { canEditTraining, canViewTraining } from '../../auth/permissions.js';
 import { resolveEffectiveTrainingPermission } from '../../auth/training-access.js';
+import { syncStepKnowledge } from '../ai/rls-rag.service.js';
 import type { Database } from '../../db/index.js';
 import {
   stepAttachments,
@@ -259,6 +260,8 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
         .set({ updatedAt: now })
         .where(eq(trainings.id, input.trainingId));
 
+      void syncStepKnowledge(db, created.id).catch(() => undefined);
+
       return {
         id: created.id,
         trainingId: created.trainingId,
@@ -289,6 +292,8 @@ export function createDrizzleStepsRepository(db: Database): StepsRepository {
         .update(trainings)
         .set({ updatedAt: now })
         .where(eq(trainings.id, row.trainingId));
+
+      void syncStepKnowledge(db, row.id).catch(() => undefined);
 
       const attMap = await loadAttachmentsForSteps([row.id]);
       return {

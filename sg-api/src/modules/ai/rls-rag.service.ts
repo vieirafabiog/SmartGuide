@@ -19,6 +19,7 @@ import {
   type AiManagerScope,
   type UserRole,
 } from '../../db/schema/index.js';
+import { searchHelpKnowledge } from './help-knowledge.js';
 
 export interface AiCitation {
   trainingId: string;
@@ -86,6 +87,58 @@ export async function ensureAiSettings(db: Database) {
   if (inserted) return inserted;
   const [reloaded] = await db.select().from(aiSettings).where(eq(aiSettings.id, 1)).limit(1);
   return reloaded!;
+}
+
+export async function syncStepKnowledge(db: Database, stepId: string): Promise<void> {
+  const [r] = await db
+    .select({
+      stepId: trainingSteps.id,
+      trainingId: trainings.id,
+      trainingTitle: trainings.title,
+      trainingDescription: trainings.description,
+      stepTitle: trainingSteps.title,
+      stepContent: trainingSteps.content,
+      stepOrder: trainingSteps.stepOrder,
+    })
+    .from(trainingSteps)
+    .innerJoin(trainings, eq(trainingSteps.trainingId, trainings.id))
+    .where(eq(trainingSteps.id, stepId))
+    .limit(1);
+
+  if (!r) return;
+  const now = new Date();
+  const plain = `${r.trainingTitle}. ${stripHtmlToPlainText(r.trainingDescription)}. ${r.stepTitle}. ${stripHtmlToPlainText(r.stepContent)}`.trim();
+  await db
+    .insert(aiKnowledgeChunks)
+    .values({
+      stepId: r.stepId,
+      trainingId: r.trainingId,
+      trainingTitle: r.trainingTitle,
+      stepTitle: r.stepTitle,
+      stepOrder: r.stepOrder,
+      plainText: plain.slice(0, 12000),
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: aiKnowledgeChunks.stepId,
+      set: {
+        trainingTitle: r.trainingTitle,
+        stepTitle: r.stepTitle,
+        stepOrder: r.stepOrder,
+        plainText: plain.slice(0, 12000),
+        updatedAt: now,
+      },
+    });
+}
+
+export async function syncTrainingKnowledge(db: Database, trainingId: string): Promise<void> {
+  const rows = await db
+    .select({ id: trainingSteps.id })
+    .from(trainingSteps)
+    .where(eq(trainingSteps.trainingId, trainingId));
+  for (const row of rows) {
+    await syncStepKnowledge(db, row.id);
+  }
 }
 
 export async function reindexAllKnowledge(
@@ -413,7 +466,7 @@ export async function searchAuthorizedKnowledge(
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 
-  return matched.map(({ row }) => ({
+  const trainingCitations: AiCitation[] = matched.map(({ row }) => ({
     trainingId: row.trainingId,
     trainingTitle: row.trainingTitle,
     stepId: row.stepId,
@@ -421,6 +474,9 @@ export async function searchAuthorizedKnowledge(
     stepOrder: row.stepOrder,
     excerpt: row.plainText.slice(0, 420),
   }));
+
+  const helpCitations = searchHelpKnowledge(query, 2);
+  return [...trainingCitations, ...helpCitations];
 }
 
 /**
