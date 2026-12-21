@@ -12,6 +12,8 @@ services:
         value: Smart Guide
       - key: APP_DEFAULT_LOCALE
         value: pt-BR
+      # NOTE: Render Free tier has an ephemeral filesystem. For persistent media
+      # (covers, videos, documents), set STORAGE_DRIVER=s3 with Supabase Storage / R2 / S3.
       - key: STORAGE_DRIVER
         value: local
       - key: LOCAL_STORAGE_PATH

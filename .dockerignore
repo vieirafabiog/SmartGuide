@@ -3,7 +3,9 @@
 **/.expo
 **/.git
 **/*.log
-.env
+**/.env
+**/.env.*
+!.env.example
 pg_data
 uploads
 backups

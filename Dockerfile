@@ -5,7 +5,7 @@
 # Ready for Docker Compose, GHCR, Render, Railway, Fly.io, and Kubernetes.
 # ==============================================================================
 
-FROM node:22-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 WORKDIR /web
 
 ARG EXPO_PUBLIC_DEFAULT_LOCALE=pt-BR

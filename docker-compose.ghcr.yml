@@ -38,11 +38,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-smart_guide}
       POSTGRES_USER: ${POSTGRES_USER:-smart_guide}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-smart_guide}:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-smart_guide}
-      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:3001}
-      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://localhost:3001}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3001}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-smart_guide}:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-smart_guide}}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:${PORT:-3001}}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://localhost:${PORT:-3001}}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:${PORT:-3001}}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:${PORT:-3001}}
     ports:
       - "${PORT:-3001}:3001"
     volumes:
